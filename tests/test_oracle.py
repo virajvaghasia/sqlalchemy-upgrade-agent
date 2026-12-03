@@ -208,3 +208,34 @@ def test_the_report_counts_fixed_answers_that_cite_the_inserted_page():
     rows = oracle.run(planned, c, generate=lambda p: (next(answers), {}), log=lambda *_: None)
     got = oracle.report(planned, rows, out=lambda *_: None)
     assert got["fixed"] == ["missed", "missed2"] and got["fixed_citing_page"] == ["missed"]
+
+
+def test_a_repeat_sitting_never_overwrites_the_first_run():
+    first = oracle.rows_path(model=oracle.ask.MODEL)
+    again = oracle.rows_path(model=oracle.ask.MODEL, tag="repeat")
+    assert again != first and again.name.endswith(".repeat.json")
+
+
+def _row(refused=False, failed=False):
+    return {"answer": "x", "refused": refused, "failed": failed}
+
+
+def test_flips_compare_two_sittings_item_by_item():
+    planned = [
+        {"id": "a", "page_absent": True},
+        {"id": "b", "page_absent": True},
+        {"id": "c", "page_absent": False},
+    ]
+    one = {"control": {"a": _row(), "b": _row(), "c": _row()}, "oracle": {"a": _row(), "b": _row(refused=True)}}
+    two = {"control": {"a": _row(), "b": _row(), "c": _row(refused=True)}, "oracle": {"a": _row(), "b": _row()}}
+    out = oracle.flips(planned, one, two)
+    # control: a and b lack the page, so neither is delivered in either sitting; c flips
+    assert out["control"] == ["c"]
+    assert out["oracle"] == ["b", "c"]  # c's oracle row is its control row
+
+
+def test_flips_leave_out_an_item_that_failed_in_either_sitting():
+    planned = [{"id": "c", "page_absent": False}]
+    one = {"control": {"c": _row()}, "oracle": {}}
+    two = {"control": {"c": _row(failed=True)}, "oracle": {}}
+    assert oracle.flips(planned, one, two) == {"control": [], "oracle": [], "left_out": ["c"]}

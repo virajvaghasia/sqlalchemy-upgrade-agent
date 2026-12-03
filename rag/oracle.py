@@ -68,7 +68,19 @@ HOSTED RESULT, 2026-12-02 (`oracle.nemotron-3-ultra-550b-a55b.json`), 124 calls,
   does for this model. The report prints both.
 - With the right page guaranteed this model still declines or misses on 10 of 91.
 
+A SECOND MAC SITTING, RULE WRITTEN BEFORE IT RAN (2026-12-03):
+There is no second machine for the qwen arm, and this Mac's generator is the one
+measured to drift between days. So the same run is repeated here, on another day,
+into its own file (`--repeat`), with the same bars and the same control check.
+- It reproduces if the reading is the same: SEARCH IS THE MAIN LIMIT, with the
+  control within 5 of 47.
+- Prediction: the same reading, fixed within 4 of the first sitting's 22, and
+  fewer than 9 of the 88 items (10%) changing delivered status in either arm.
+- Whatever it says, the qwen figure stays labelled as the Mac's: two sittings on
+  one box show it repeats, not that another box agrees.
+
     uv run python -m rag.oracle            # run (resumable), then report
+    uv run python -m rag.oracle --repeat   # the second sitting, then report and compare
     uv run python -m rag.oracle --report   # report from the saved rows only
     uv run python -m rag.oracle --model nvidia/nemotron-3-ultra-550b-a55b [--report]
 """
@@ -99,12 +111,14 @@ def reference(model: str) -> int:
     return REFERENCES[model]
 
 
-def rows_path(machine: str | None = None, model: str | None = None) -> pathlib.Path:
+def rows_path(machine: str | None = None, model: str | None = None, tag: str | None = None) -> pathlib.Path:
     """Local rows are named by machine (generation drifts by box); hosted rows by
-    model, since the machine sending the request does not generate anything."""
+    model, since the machine sending the request does not generate anything. A
+    `tag` names a second sitting, so it can never overwrite the first."""
+    suffix = f".{tag}.json" if tag else ".json"
     if model and model != ask.MODEL:
-        return DELIVERABLES / f"oracle.{model.split('/')[-1]}.json"
-    return DELIVERABLES / f"oracle.{machine or faithful.machine()}.json"
+        return DELIVERABLES / f"oracle.{model.split('/')[-1]}{suffix}"
+    return DELIVERABLES / f"oracle.{machine or faithful.machine()}{suffix}"
 
 
 class NoAnswer(Exception):
@@ -209,6 +223,28 @@ def delivered(row: dict | None, page_in_prompt: bool = True) -> bool:
     return bool(row) and page_in_prompt and not row["failed"] and not row["refused"]
 
 
+def flips(planned: list[dict], one: dict, two: dict) -> dict:
+    """Items whose delivered status differs between two sittings, per arm. An item
+    with a failed call in either sitting is left out, as it is from the report."""
+
+    def failed(rows, i):
+        return any(r.get(i, {}).get("failed") and not r[i].get("copied_from_control") for r in rows.values())
+
+    def arm_row(rows, arm, i):
+        return rows["control"].get(i) if arm == "control" else (rows["oracle"].get(i) or rows["control"].get(i))
+
+    left_out = [p["id"] for p in planned if failed(one, p["id"]) or failed(two, p["id"])]
+    out: dict = {"control": [], "oracle": [], "left_out": left_out}
+    for p in planned:
+        if p["id"] in left_out:
+            continue
+        for arm in ("control", "oracle"):
+            has_page = arm == "oracle" or not p["page_absent"]
+            if delivered(arm_row(one, arm, p["id"]), has_page) != delivered(arm_row(two, arm, p["id"]), has_page):
+                out[arm].append(p["id"])
+    return out
+
+
 def report(planned: list[dict], rows: dict, out=print, model: str = ask.MODEL) -> dict:
     """Read from saved rows. A page-found item's oracle row is its control row: the
     prompts are byte-identical, so the file may hold it once."""
@@ -298,7 +334,8 @@ def main() -> None:
     model = argv[argv.index("--model") + 1] if "--model" in argv else ask.MODEL
     if model not in REFERENCES:
         sys.exit(f"no control reference for {model}; add one before its first run")
-    path = rows_path(model=model)
+    tag = "repeat" if "--repeat" in argv else None
+    path = rows_path(model=model, tag=tag)
     saved = json.loads(path.read_text()) if path.exists() else None
     rows = saved["rows"] if saved else None
     if "--report" not in argv:
@@ -316,6 +353,13 @@ def main() -> None:
     if rows is None:
         sys.exit(f"no saved rows at {path}")
     report(planned, rows, model=model)
+    if tag:
+        first = json.loads(rows_path(model=model).read_text())["rows"]
+        f = flips(planned, first, rows)
+        print(f"  against the first sitting ({rows_path(model=model).name}), delivered status that changed:")
+        for arm in ("control", "oracle"):
+            print(f"    {arm:7} {len(f[arm])} of {len(planned) - len(f['left_out'])}: {' '.join(f[arm]) or '-'}")
+        print(f"    left out (a failed call in either sitting): {' '.join(f['left_out']) or '-'}")
 
 
 if __name__ == "__main__":
