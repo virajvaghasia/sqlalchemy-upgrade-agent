@@ -270,17 +270,17 @@ silently never runs.
 | [`experiments/`](experiments/) | the SQLAlchemy 1.4 app under test, written in 1.4 style on purpose, and the scripts that measured what 2.0 breaks |
 | [`space/`](space/) | the demo page and its Modal deployment |
 | [`tools/`](tools/) | checks: every `# runnable` block in the docs reproduces, answers execute on 2.0.51, the page works in a browser |
-| [`tests/`](tests/) | 683 tests |
+| [`tests/`](tests/) | 689 tests |
 | `Dockerfile`, `Dockerfile.service`, `docker-compose.yml` | the 1.4 app with Postgres; the demo page; Qdrant |
 | [`.github/workflows/`](.github/workflows/) | CI (tests, docs, 2.0 evidence, both images, lint) and the quality gate |
 
 ```
 # runnable: uv run pytest --collect-only 2>&1 | grep -E 'collected'
-683 tests collected in 12.72s
+689 tests collected in 12.72s
 ```
 
 Ten tests need local setup and skip without it: five need Qdrant running, five need the generated
-corpus. Without Qdrant, 678 pass and 5 skip; in a fresh clone, 673 pass and 10 skip. The 5 Qdrant tests were last run with it up at 663 collected.
+corpus. Without Qdrant, 684 pass and 5 skip; in a fresh clone, 679 pass and 10 skip. The 5 Qdrant tests were last run with it up at 663 collected.
 
 ## Limits
 
@@ -297,5 +297,24 @@ corpus. Without Qdrant, 678 pass and 5 skip; in a fresh clone, 673 pass and 10 s
   and repeated its own instructions in 4 of them. The automatic check counted 7; reading each answer
   showed one was the model saying its sources do not cover the token, not obeying it. It is one run
   on one day, with no defense tried against it.
+- The page shows no warning when an answer cites a 1.4 page or uses a call none of its sources
+  mention. Both checks were built (`judge.release_checks`) and measured on the served model's 72
+  answered questions before anything was shown, against a rule written first: a check goes on the
+  page only if at least half of what it flags is a real problem. Neither passed. The 1.4-page check
+  fired on 37 answers and 6 were real (16%); the other 31 cite 1.4 pages that still hold on 2.0.51,
+  often the same text as the 2.0 page. The call check fired once, on `result.scalar_one()`, a real
+  2.0 method used correctly. The real ones are worth knowing: for `g087` the cited 1.4 page says a
+  `server_default` column stays empty after a flush, the answer says that holds on 2.0 too, and on
+  2.0.51 the value is already loaded (`tools/check_release_review.py` shows both versions). The
+  verdicts in [`deliverables/RELEASE-CHECK-REVIEW.md`](deliverables/RELEASE-CHECK-REVIEW.md) were
+  written by Claude at the maintainer's request, each with its reason, not read blind by a person.
+
+```
+# runnable: uv run python -m rag.judge --release-tally
+verdicts read from RELEASE-CHECK-REVIEW.md, bar 50% REAL:
+  old_version_source: 6 of 37 REAL = 16% -> stays offline
+  ungrounded_call: 0 of 1 REAL = 0% -> stays offline
+```
+
 - Pinned to SQLAlchemy **1.4.52**; every 2.0 claim is verified against **2.0.51**. Only the 24 breakage
   patterns and their fixes were re-run on 2.0.57 and 2.1.8; the documentation the answers quote is 2.0.51's.

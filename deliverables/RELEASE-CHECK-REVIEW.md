@@ -9,6 +9,17 @@ Rule, fixed before the run: a check ships to the live page only if at least 50% 
 
 Write REAL or FALSE ALARM in each verdict line. This tool leaves them blank.
 
+**Who ruled, and how (2026-12-02).** The maintainer asked for these verdicts to be written without
+waiting on him; they were written by Claude, not read blind by a person. Every cited page was compared
+with the 2.0 page at the same file and heading, and every claim a verdict rests on that can be run was
+run on SQLAlchemy 2.0.51 and 1.4.52 with `tools/check_release_review.py`. The tally is computed from
+this file by `uv run python -m rag.judge --release-tally`.
+
+**The close calls, named so they can be overruled.** Ten FALSE ALARM verdicts are pages whose code
+still runs on 2.0.51 but teaches the legacy `Query` or carries dated 1.4 wording (g017, g019, g021,
+g040, g046, g047, g081, g085, g098, g106). Ruling all ten REAL gives 16 of 37 = 43%, still under
+the bar, so the decision does not rest on them.
+
 ## g007 · old_version_source
 
 **Question:** MetaData(bind=engine) TypeError, how do I create_all now
@@ -132,7 +143,7 @@ metadata_obj.create_all(engine)
 **What the sources do not cover:** None of the provided excerpts mention the `bind` parameter on `MetaData`, its removal in 2.0, or the `TypeError` that results from using `MetaData(bind=engine)` in 2.0. The sources only demonstrate the correct, version-agnostic pattern shown above.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. [2] is the 2.0 page's text apart from Sphinx markup; [5] only calls metadata_obj.create_all(engine), which runs on 2.0.51.
 
 ## g011 · old_version_source
 
@@ -281,7 +292,7 @@ Sources [3] and [4] warn that passing a raw `Table` (e.g., `Address.__table__`) 
 **Summary:** Replace `join(..., aliased=True)` by creating `my_alias = aliased(MyClass)` and then using either `join(my_alias, MyClass.relationship)` or `join(MyClass.relationship.of_type(my_alias))`. The sources do not mention any `aliased=True` parameter.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. [3] matches the 2.0 page; [5] is select().join(User.addresses.of_type(a1)), which runs on 2.0.51.
 
 ## g014 · old_version_source
 
@@ -359,7 +370,7 @@ User(id=1, name='spongebob', fullname='Spongebob Squarepants')
 **Summary:** Use `session.scalars(select(User))` (or `session.execute(select(User)).scalars()`) to receive `User` instances directly instead of `Row` objects.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. session.execute(select(User)).first() returns a one-element Row on 2.0 too; the page's point holds.
 
 ## g017 · old_version_source
 
@@ -417,7 +428,7 @@ The migration guide notes: "statement will raise if unique() is not used, due to
 This differs from SQLAlchemy 1.4, where [3] explains the legacy `Query` object "applies a 'uniquing' strategy, based on object identity, to the returned entities" automatically.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. the page is about the legacy Query, which still works this way on 2.0.51 (Query + joinedload on a collection returns one parent). The answer labels it as 1.4 Query behaviour.
 
 ## g018 · old_version_source
 
@@ -489,7 +500,7 @@ def transaction(session):
 **Note:** The sources [2], [4], and [5] discuss a different concept — setting the DBAPI-level `AUTOCOMMIT` isolation level on an engine/connection (`isolation_level="AUTOCOMMIT"`). This is **not** a replacement for `Session(autocommit=True)`; it creates a session that operates without database transactions (typically for read-only workloads) and still has `commit()`/`rollback()` methods that "silently absent" the transaction [2][4]. The Session-level `autocommit=True` flag is gone entirely.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. same as the 2.0 page except a placeholder wrapped in text().
 
 ## g019 · old_version_source
 
@@ -654,7 +665,7 @@ with Session() as session:
 This pattern "removes the need for individual functions or methods to be concerned with the details of transaction demarcation" [3][4]. The sources note that the subtransaction pattern "has been shown to be confusing in real world applications, and it is preferable for an application to ensure that the top-most level of database operations are performed with a single begin/commit pair" [1][4].
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. the transaction() recipe and the outermost-begin pattern both run on 2.0.51; only 'may be removed in 2.0' is dated wording.
 
 ## g020 · old_version_source
 
@@ -720,7 +731,7 @@ If you have a many-to-one relationship (e.g., `B.a` pointing to `A`), and you as
 **Sources:** [1], [2]
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. same text as the 2.0 page apart from the heading underline.
 
 ## g021 · old_version_source
 
@@ -779,7 +790,7 @@ In SQLAlchemy 1.4 the tone was different — the tutorial noted that `backref` "
 **Therefore:** You can still use `backref` in 2.0 (it has not been removed), but the official guidance is to use `back_populates` with two explicit `relationship()` declarations for new code and when migrating.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. backref= still works on 2.0.51 (legacy, not removed); the answer quotes the 1.4 note as the contrast it is.
 
 ## g022 · ungrounded_call
 
@@ -827,7 +838,7 @@ with engine.connect() as conn:
 The sources do not show the exact `AttributeError` message, but they fully explain the removal of `Engine.scalar()` and the requirement to use `text()` with a `Connection`.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. result.scalar_one() is a real 2.0 method, used correctly: conn.execute(text('select 1')).scalar_one() returns 1 on 2.0.51. It is on none of the five pages, but the call is not wrong.
 
 ## g026 · old_version_source
 
@@ -895,7 +906,7 @@ with Session() as session:
 **What the sources do not cover:** The sources do not detail any *additional* behavioral differences beyond the five points above (e.g., query API changes, `execute()` vs. `query()`, or attribute/relationship loading differences). Those are separate aspects of the 2.0 migration.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. the question is about the 1.4 future flag, so the 1.4 page is the right source; create_engine/sessionmaker(future=True) are still accepted on 2.0.51.
 
 ## g032 · old_version_source
 
@@ -961,7 +972,7 @@ q = session.query(User).join(User.orders).join(Order.items).join(Item.keywords)
 [2] and [3] demonstrate the same pattern using the 2.0-style `select()` construct with chained `.join()` calls.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. select(User).join(User.orders).join(Order.items) is the 2.0 pattern.
 
 ## g034 · old_version_source
 
@@ -1040,7 +1051,7 @@ result = session.execute(stmt)
 The `aliased` construct requires a **column correspondence** between the subquery's columns and the entity's mapped columns [3].
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. aliased(User, subq) over select().subquery() is the 2.0 pattern.
 
 ## g036 · old_version_source
 
@@ -1121,7 +1132,7 @@ metadata_obj = MetaData(bind=engine)  # TypeError: unexpected keyword argument '
 The sources confirm that bound metadata is "not present in SQLAlchemy 2.0" [1][3] and "has been removed" as of 2.0 [2][4]. The migration path is to pass the engine to `sessionmaker()` or `Session()` directly.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. same text as the 2.0 page apart from indentation.
 
 ## g038 · old_version_source
 
@@ -1259,7 +1270,7 @@ session.scalars(
 This is shown in the migration guide's ORM usage table mapping 1.x style to 2.0 style [4]. The pattern is also demonstrated in the session basics documentation where `session.execute(statement).scalars().all()` returns a list of ORM objects [1], and in the glossary where `result.scalars().all()` produces the equivalent of the old `query().all()` [3].
 ````
 
-Verdict: 
+Verdict: REAL. [1] shows select(User, Address).join("addresses"), which raises ArgumentError on 2.0.51 (it also raises on 1.4.52, so it is a docs mistake rather than a 2.0 change). The answer used only the .scalars().all() part.
 
 ## g039 · old_version_source
 
@@ -1308,7 +1319,7 @@ users = session.execute(select(User)).scalars().all()
 This behavior differs from the legacy `Query` API (`session.query(User).all()`), which returned model instances directly. The 2.0 `Result` object uses a uniform row-based interface for all query types (ORM entities, columns, tables, etc.), hence the tuple wrapping. The `scalars()` method extracts the single column from each row.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. Session.execute returning rows and .scalars() unwrapping them is exactly 2.0 behaviour.
 
 ## g040 · old_version_source
 
@@ -1390,7 +1401,7 @@ Based on the provided sources, when using `joinedload` on a collection relations
 Therefore, you should not see duplicate `User` objects in the result; the ORM handles the row multiplication transparently. The sources do not mention any scenario where duplicate `User` instances are returned when using `joinedload` on a collection.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. the page is about the legacy Query, which still works this way on 2.0.51 (Query + joinedload on a collection returns one parent). [2]'s yield_per caveat also still holds.
 
 ## g041 · old_version_source
 
@@ -1536,7 +1547,7 @@ class Child(Base):
 **Additional note:** When you need to pass specific arguments to the reverse relationship (like `lazy`, `cascade`, etc.), use the `backref()` function with `back_populates` on the other side, or simply define the second `relationship()` explicitly with all desired parameters [2, 3].
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. [3] matches the 2.0 page except Column for mapped_column; [5]'s Column-based many-to-many runs on 2.0.51.
 
 ## g045 · old_version_source
 
@@ -1610,7 +1621,7 @@ The migration guide explains that the many previous execution choices have been 
 **What the sources do not cover:** The exact 2.0 syntax for `create_all()`, `reflect()`, or `autoload_with` (though [3] mentions `autoload_with=engine` as the replacement for `autoload=True` with bound metadata). The sources also do not show transaction management (e.g., `with connection.begin():`) but the context manager `with engine.connect()` handles connection cleanup.
 ````
 
-Verdict: 
+Verdict: REAL. the page presents engine.execute() and metadata_obj.bind with table.select().execute() as working options; on 2.0.51 both raise AttributeError. The answer kept only the explicit-connection part.
 
 ## g046 · old_version_source
 
@@ -1734,7 +1745,7 @@ In SQLAlchemy 2.0, the `autocommit=True` parameter has been removed from `Sessio
 The "autobegin" feature was introduced in SQLAlchemy 1.4 to replace the old autocommit mode [1][3], allowing frameworks to control transaction boundaries without the deprecated `autocommit` flag or subtransaction patterns [5].
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. autobegin and session.begin() work as the page says on 2.0.51; Query.get in its example is legacy but still runs; the subtransaction recipe in [5] runs.
 
 ## g047 · old_version_source
 
@@ -1884,7 +1895,7 @@ In SQLAlchemy 2.0, calling `session.commit()` or `session.rollback()` **always a
 **Sources do not cover**: What happens if you directly call `session.begin()` when a transaction is already open in 2.0 (e.g., whether it raises an error or silently does something else). The sources only state the subtransaction behavior is removed and show the `begin_nested()` alternative.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. the recipe and the preferred pattern both run on 2.0.51.
 
 ## g050 · old_version_source
 
@@ -1979,7 +1990,7 @@ result = conn.execute(
 **For ORM usage**, use `session.execute(stmt)` instead [1, 3].
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. same text as the 2.0 page apart from indentation.
 
 ## g051 · old_version_source
 
@@ -2116,7 +2127,7 @@ row = session.execute(select(User.name, User.fullname)).first()
 **Note:** The sources don't describe a specific "problem" with conversion — they document the expected behavior. If you're encountering a specific error (e.g., attribute errors, unexpected tuple structures, or deprecation warnings), please provide the exact error message for a more targeted answer.
 ````
 
-Verdict: 
+Verdict: REAL. same page as g038: its select(User, Address).join("addresses") line raises on 2.0.51.
 
 ## g056 · old_version_source
 
@@ -2203,7 +2214,7 @@ class User(Base):
 When writing queries inside such properties (or elsewhere), SQLAlchemy 2.0 removes string‑based attribute references in `join`, `joinedload`, `with_parent`, etc. You must use the mapped attribute directly (e.g., `User.addresses` instead of `"addresses"`).
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. object_session(self).query(Address).with_parent(self) runs on 2.0.51; the question asks about this very Query property.
 
 ## g080 · old_version_source
 
@@ -2302,7 +2313,7 @@ This applies `load_only` to the related collection without changing the relation
 [4] shows the 1.4 approach using the legacy `Query` API with `Load(Book).load_only(...)`. In 2.0, the `select()`/`options()` pattern shown above is used instead.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. Load(Book).load_only(...) on a two-entity Query runs on 2.0.51; the answer marks it as the 1.4 form.
 
 ## g081 · old_version_source
 
@@ -2369,7 +2380,7 @@ with Session(engine, autobegin=False) as session:
 The documentation notes: ".. versionadded:: 2.0 Added :paramref:`_orm.Session.autobegin`, allowing 'autobegin' behavior to be disabled" [1]. The 1.4 sources [2][3][5] describe autobegin behavior but do not mention a way to disable it.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. accurate on 2.0.51 (Query.get legacy but runs); the answer says correctly that the 1.4 pages have no way to disable autobegin.
 
 ## g085 · old_version_source
 
@@ -2575,7 +2586,7 @@ In SQLAlchemy 1.4, enabling "future" mode on both `create_engine(future=True)` a
 **What the sources do not cover:** The sources do not detail other session behavior changes between 1.4 and 2.0 (e.g., query API changes like `session.query()` vs `session.execute(select())`, which are mentioned in [4] but not elaborated in the context of session transaction behavior). They focus specifically on transaction demarcation and the subtransaction removal.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. [2] recipe runs; [3] and [4] describe the 1.4 future flags, which is what the question compares, and those flags are still accepted on 2.0.51.
 
 ## g087 · old_version_source
 
@@ -2690,7 +2701,7 @@ class A(Base):
 **Note on performance:** If the database doesn't support RETURNING (e.g., MySQL), `eager_defaults=True` adds an extra SELECT per row during flush, which may be undesirable [4][5].
 ````
 
-Verdict: 
+Verdict: REAL. [4] says a server_default column stays empty after INSERT until first access. On 2.0.51 it is in __dict__ right after flush (eager_defaults='auto' fetches it in the INSERT); on 1.4.52 it is not. The answer repeats it as applying 'to both 1.4 and 2.0', which is wrong for the question asked.
 
 ## g094 · old_version_source
 
@@ -2818,7 +2829,7 @@ session.commit()  # commits
 **The sources do not state or imply that omitting `begin()` causes objects to be discarded.**
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. pending objects, session.new and rollback behave as the pages say on 2.0; [4] is the 2.0 page's text.
 
 ## g095 · old_version_source
 
@@ -2942,7 +2953,7 @@ Based on the provided sources, `populate_existing=True` does not simply "make un
 **What the sources do not cover**: The sources do not explicitly state what happens to a previously loaded relationship *if no loader option is specified for it* in the query. They only describe the behavior when loader options (like `selectinload`) are explicitly used to refresh related objects.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. populate_existing as an execution option is the 2.0 API and behaves as described.
 
 ## g098 · old_version_source
 
@@ -3045,7 +3056,7 @@ If an object becomes pending in the Session due to a backref cascade (e.g., assi
 The sources do not cover any other migration steps (e.g., for `merge()`-specific patterns beyond avoiding premature session attachment).
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. the page itself says the behaviour is removed in 2.0; cascade_backrefs=False is still accepted on 2.0.51.
 
 ## g100 · old_version_source
 
@@ -3203,7 +3214,7 @@ The sources do not explicitly state whether `bulk_save_objects` is directly avai
 The sources do not answer whether `bulk_save_objects` is directly callable on `AsyncSession` or if it must be used exclusively through `run_sync()`.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. bulk_save_objects and the other legacy bulk methods still exist on 2.0.51 Session with these caveats.
 
 ## g106 · old_version_source
 
@@ -3374,7 +3385,7 @@ Where `manager_and_engineer` is a `with_polymorphic` object created with `aliase
 **Note**: The sources provided are all from SQLAlchemy 1.4.52. The 2.0 documentation may have updated patterns (e.g., using `select()` instead of `session.query()`), but the fundamental requirement to use `with_polymorphic` with `aliased=True` for polymorphic `joinedload` remains conceptually similar.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. [1] and [5] are about the legacy Query and still hold; [4]'s 'with_polymorphic must be aliased for joinedload' still raises the same error on 2.0.51.
 
 ## g109 · old_version_source
 
@@ -3445,7 +3456,7 @@ Based on the provided sources, `yield_per` is **not compatible** with the `Resul
 - This behavior is consistent between SQLAlchemy 1.4 and 2.0
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. yield_per with unique() raises on 2.0.51 exactly as the page says.
 
 ## g110 · old_version_source
 
@@ -3562,7 +3573,7 @@ with engine.connect() as conn:
 ```
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. the question asks what future=True does, which is a 1.4 question; create_engine(future=True) is still accepted on 2.0.51.
 
 ## g112 · old_version_source
 
@@ -3669,7 +3680,7 @@ Source [1] states: "Use ``func.count()`` if a particular statement absolutely ca
 **The sources do not answer this fully** — they do not provide the explicit 2.0 style `select(func.count())` pattern for SQLAlchemy 1.4 ORM.
 ````
 
-Verdict: 
+Verdict: REAL. [5] is the page with select(User, Address).join("addresses"), which raises on 2.0.51. [1]'s Query.count still runs.
 
 ## g118 · old_version_source
 
@@ -3741,7 +3752,7 @@ for username, email1, email2 in (
 [2] The example demonstrates joining the `Address` table twice (as `addresses_1` and `addresses_2`) to find a `User` who has two specific email addresses simultaneously. The `of_type` method alters the target of the relationship join to refer to the given aliased object.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. Query with two aliased(Address) via of_type runs on 2.0.51.
 
 ## g120 · old_version_source
 
@@ -3894,7 +3905,7 @@ Source [3] (SQLAlchemy 2.0) confirms the same behavior, describing `with_polymor
 **What the sources do not cover:** None of the sources show or discuss calling `with_polymorphic()` *on a subclass* (e.g., `with_polymorphic(Engineer, ...)`) rather than on the base class. The examples consistently use the base class as the first argument.
 ````
 
-Verdict: 
+Verdict: FALSE ALARM. with_polymorphic(Employee, [Engineer, Manager]) and the flat note hold on 2.0.51.
 
 ## g121 · old_version_source
 
@@ -4045,4 +4056,4 @@ with engine.connect() as conn:
 **Note:** The `Row` object in 2.0 behaves like a named tuple; direct dictionary-style access (`row["col"]`) on the `Row` itself is removed. Use `row._mapping["col"]` or `result.mappings()` for mapping access [3].
 ````
 
-Verdict: 
+Verdict: REAL. [1] is the page with select(User, Address).join("addresses"), which raises on 2.0.51. [3]'s Row._mapping text is right for 2.0.
