@@ -95,3 +95,48 @@ def test_the_report_counts_fixed_only_on_page_absent_items():
     got = oracle.report(planned, rows, out=lambda *_: None)
     assert got["fixed"] == ["missed"] and got["broken"] == []
     assert (got["control"], got["oracle"]) == (1, 2)
+
+
+# Found by the first run, all three. Each is pinned here before the fix.
+
+
+def test_an_answer_written_without_the_answer_page_is_not_delivered():
+    """End to end in this repo is: the answer page was in the prompt AND the model
+    answered. The first run counted any answer, so the control read 59 against a
+    reference of 47 that was measured the other way."""
+    c = _chunks()
+    planned = oracle.plan(_items()[1:], {"missed": HITS}, c)
+    answers = iter(["answered anyway [1]", "answered [5]"])
+    rows = oracle.run(planned, c, generate=lambda p: (next(answers), {}), log=lambda *_: None)
+    got = oracle.report(planned, rows, out=lambda *_: None)
+    assert got["control"] == 0 and got["oracle"] == 1 and got["fixed"] == ["missed"]
+
+
+def test_a_failed_call_is_left_out_of_the_pairing_not_counted_as_broken():
+    c = _chunks()
+    planned = oracle.plan(_items()[1:], {"missed": HITS}, c)
+    calls = iter([("answered [1]", {}), TimeoutError()])
+
+    def gen(p):
+        r = next(calls)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    rows = oracle.run(planned, c, generate=gen, log=lambda *_: None)
+    got = oracle.report(planned, rows, out=lambda *_: None)
+    assert got["broken"] == [] and got["fixed"] == [] and got["paired"] == 0
+
+
+def test_the_saved_rows_hold_the_copy_for_the_last_found_item():
+    c = _chunks()
+    planned = oracle.plan(_items()[:1], {"found": HITS}, c)
+    saved = {}
+    oracle.run(
+        planned,
+        c,
+        generate=lambda p: ("a [1]", {}),
+        save=lambda r: saved.update(json_copy=__import__("json").loads(__import__("json").dumps(r))),
+        log=lambda *_: None,
+    )
+    assert "found" in saved["json_copy"]["oracle"]

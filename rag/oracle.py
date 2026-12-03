@@ -32,6 +32,20 @@ PREDICTION AND READING RULE, WRITTEN BEFORE THE FIRST RUN (2026-12-02):
   nothing else first.
 This is a Mac run, so the result is a Mac screen; a figure to quote needs the lab too.
 
+RESULT, 2026-12-02, Mac (`oracle.Darwin-arm64.json`), and how it was read:
+- The first report said "no reading": control 59 against the reference 47. That was
+  the instrument, not the model. `delivered` counted any answer, including 13 written
+  WITHOUT the answer page, where the reference counts only answers with it. It also
+  counted one failed call as broken, and the last item's oracle copy was never saved.
+  All three were fixed after the run, test first, and the saved rows were re-read;
+  nothing was generated again. The bars above were not changed.
+- Re-read: control 46/88 (within 5 of 47); oracle 68/88; over the 31 usable
+  page-absent items, 22 fixed, 0 broken, p = 4.8e-07. Under the pre-written rule:
+  SEARCH IS THE MAIN LIMIT. The prediction (about 15) was low.
+- What it does not say: with the right page guaranteed, the generator still declines
+  or fails on about 23% of items, so generation is a second, smaller limit.
+  `delivered` does not check that the answer cites or is right about the inserted page.
+
     uv run python -m rag.oracle            # run (resumable), then report
     uv run python -m rag.oracle --report   # report from the saved rows only
 """
@@ -116,39 +130,57 @@ def run(planned: list[dict], chunks: dict, *, generate=ask.generate, done=None, 
             )
             if save:
                 save(rows)
-        if not p["page_absent"] and p["id"] in rows["control"]:
+        if not p["page_absent"] and p["id"] in rows["control"] and p["id"] not in rows["oracle"]:
             rows["oracle"][p["id"]] = {**rows["control"][p["id"]], "copied_from_control": True}
+            if save:  # the first run saved before this copy, and lost it for its last item
+                save(rows)
     return rows
 
 
-def delivered(row: dict | None) -> bool:
-    return bool(row) and not row["failed"] and not row["refused"]
+def delivered(row: dict | None, page_in_prompt: bool = True) -> bool:
+    """End to end as the repo defines it: the answer page was in the prompt AND the
+    model answered. An answer written without the page is not delivered, however good
+    it reads: nothing tells the reader which of those answers to trust. The first run
+    left out `page_in_prompt` and counted them, which put the control at 59 against a
+    reference of 47 measured this way."""
+    return bool(row) and page_in_prompt and not row["failed"] and not row["refused"]
 
 
 def report(planned: list[dict], rows: dict, out=print) -> dict:
+    """Read from saved rows. A page-found item's oracle row is its control row: the
+    prompts are byte-identical, so the file may hold it once."""
+
+    def oracle_row(i):
+        return rows["oracle"].get(i) or rows["control"].get(i)
+
     n = len(planned)
-    c_del = sum(delivered(rows["control"].get(p["id"])) for p in planned)
-    o_del = sum(delivered(rows["oracle"].get(p["id"])) for p in planned)
     absent = [p for p in planned if p["page_absent"]]
-    complete = all(p["id"] in rows["control"] and p["id"] in rows["oracle"] for p in planned)
-    failed = sum(r["failed"] for arm in rows.values() for r in arm.values() if not r.get("copied_from_control"))
+    complete = all(p["id"] in rows["control"] and oracle_row(p["id"]) for p in planned)
+    failed_ids = sorted(
+        {i for arm in rows.values() for i, r in arm.items() if r["failed"] and not r.get("copied_from_control")}
+    )
+    # A failed call is neither an answer nor a decline, so an item with one in either arm
+    # leaves the comparison entirely; counting it as broken was the first run's other bug.
+    usable = [p for p in planned if p["id"] not in failed_ids]
+    c_del = sum(delivered(rows["control"].get(p["id"]), not p["page_absent"]) for p in usable)
+    o_del = sum(delivered(oracle_row(p["id"])) for p in usable)
+    paired = [p for p in absent if p in usable]
     fixed = [
-        p["id"]
-        for p in absent
-        if delivered(rows["oracle"].get(p["id"])) and not delivered(rows["control"].get(p["id"]))
+        p["id"] for p in paired if delivered(oracle_row(p["id"])) and not delivered(rows["control"].get(p["id"]), False)
     ]
     broken = [
-        p["id"]
-        for p in absent
-        if delivered(rows["control"].get(p["id"])) and not delivered(rows["oracle"].get(p["id"]))
+        p["id"] for p in paired if delivered(rows["control"].get(p["id"]), False) and not delivered(oracle_row(p["id"]))
     ]
     p_value = score.mcnemar_exact(len(fixed), len(broken))
     out(f"ORACLE RUN, {ask.MODEL}, shipped prompt{'' if complete else '  -- INCOMPLETE'}")
-    out(f"  answerable items: {n}; page absent from the shipped five: {len(absent)}; failed calls: {failed}")
-    out(f"  control (pages search returned): delivered {c_del}/{n} = {c_del / n:.2f}")
-    out(f"  oracle  (answer page guaranteed): delivered {o_del}/{n} = {o_del / n:.2f}")
+    out(f"  answerable items: {n}; page absent from the shipped five: {len(absent)}")
+    out(f"  failed calls, item left out of both arms: {len(failed_ids)} ({' '.join(failed_ids) or '-'})")
+    out(f"  end to end = answer page in the prompt AND answered, over the {len(usable)} usable items:")
+    out(f"  control (pages search returned):  {c_del}/{len(usable)} = {c_del / max(1, len(usable)):.2f}")
+    out(f"  oracle  (answer page guaranteed): {o_del}/{len(usable)} = {o_del / max(1, len(usable)):.2f}")
     out(
-        f"  paired over the {len(absent)} page-absent items: {len(fixed)} fixed, {len(broken)} broken, exact McNemar p = {p_value:.4f}"
+        f"  paired over the {len(paired)} usable page-absent items: {len(fixed)} fixed, {len(broken)} broken, "
+        f"exact McNemar p = {p_value:.2g}"
     )
     out(f"    fixed:  {' '.join(fixed) or '-'}")
     out(f"    broken: {' '.join(broken) or '-'}")
@@ -169,7 +201,15 @@ def report(planned: list[dict], rows: dict, out=print) -> dict:
     else:
         verdict = "no reading: between the two pre-written bars"
     out(f"  reading (rule written before the run): {verdict}")
-    return {"control": c_del, "oracle": o_del, "fixed": fixed, "broken": broken, "p": p_value, "verdict": verdict}
+    return {
+        "control": c_del,
+        "oracle": o_del,
+        "fixed": fixed,
+        "broken": broken,
+        "paired": len(paired),
+        "p": p_value,
+        "verdict": verdict,
+    }
 
 
 def main() -> None:
