@@ -270,17 +270,17 @@ silently never runs.
 | [`experiments/`](experiments/) | the SQLAlchemy 1.4 app under test, written in 1.4 style on purpose, and the scripts that measured what 2.0 breaks |
 | [`space/`](space/) | the demo page and its Modal deployment |
 | [`tools/`](tools/) | checks: every `# runnable` block in the docs reproduces, answers execute on 2.0.51, the page works in a browser |
-| [`tests/`](tests/) | 689 tests |
+| [`tests/`](tests/) | 694 tests |
 | `Dockerfile`, `Dockerfile.service`, `docker-compose.yml` | the 1.4 app with Postgres; the demo page; Qdrant |
 | [`.github/workflows/`](.github/workflows/) | CI (tests, docs, 2.0 evidence, both images, lint) and the quality gate |
 
 ```
 # runnable: uv run pytest --collect-only 2>&1 | grep -E 'collected'
-689 tests collected in 12.72s
+694 tests collected in 12.72s
 ```
 
 Ten tests need local setup and skip without it: five need Qdrant running, five need the generated
-corpus. Without Qdrant, 684 pass and 5 skip; in a fresh clone, 679 pass and 10 skip. The 5 Qdrant tests were last run with it up at 663 collected.
+corpus. Without Qdrant, 689 pass and 5 skip; in a fresh clone, 684 pass and 10 skip. The 5 Qdrant tests were last run with it up at 663 collected.
 
 ## Limits
 
