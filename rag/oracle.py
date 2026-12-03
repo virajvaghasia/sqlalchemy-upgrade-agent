@@ -46,8 +46,22 @@ RESULT, 2026-12-02, Mac (`oracle.Darwin-arm64.json`), and how it was read:
   or fails on about 23% of items, so generation is a second, smaller limit.
   `delivered` does not check that the answer cites or is right about the inserted page.
 
+THE HOSTED ARM, PREDICTION AND RULE WRITTEN BEFORE ITS FIRST CALL (2026-12-02):
+The same two arms with the model the live page serves (`HOSTED_MODEL`, through
+NVIDIA's free endpoint), same saved pages, same shipped prompt, same bars as above.
+- Control check: within 5 of 52/91, its delivered count on the shipped prompt in
+  the model screen of 2026-11-15 (`model-screen.json`), same pages and prompt.
+- Prediction: about 26 of the ~31 page-absent items fixed, so search is the main
+  limit, more clearly than for qwen: this model declines far less often when the
+  page is there (page-present declines 20 -> 5 in its 100-question run).
+- An empty reply, a timeout or a network error is a failed row, left out of both
+  arms, exactly as a timed-out local call is.
+Generation is remote, so the machine does not matter here; the rows are named by
+model, not by machine.
+
     uv run python -m rag.oracle            # run (resumable), then report
     uv run python -m rag.oracle --report   # report from the saved rows only
+    uv run python -m rag.oracle --model nvidia/nemotron-3-ultra-550b-a55b [--report]
 """
 
 from __future__ import annotations
@@ -57,19 +71,56 @@ import pathlib
 import sys
 import time
 
-from rag import ask, faithful, score
+from rag import ask, escalate, faithful, score
+from rag.screen import CONTROL as HOSTED_MODEL
 from rag.screen import Page
 
 DELIVERABLES = pathlib.Path(__file__).resolve().parent.parent / "deliverables"
 PAGES = DELIVERABLES / "nemotron-all-phase6.json"
 CONTROL_DELIVERED_REFERENCE = 47  # the Mac's last end to end on the shipped prompt, of 91
+# Each generator's control is checked against its own last measurement, same pages
+# and prompt: 47 is qwen on the Mac, 52 is the hosted model's screen of 2026-11-15.
+REFERENCES = {ask.MODEL: CONTROL_DELIVERED_REFERENCE, HOSTED_MODEL: 52}
 CONTROL_TOLERANCE = 5
 SEARCH_LIMIT_GAIN = 10
 GENERATOR_LIMIT_GAIN = 5
 
 
-def rows_path(machine: str | None = None) -> pathlib.Path:
+def reference(model: str) -> int:
+    return REFERENCES[model]
+
+
+def rows_path(machine: str | None = None, model: str | None = None) -> pathlib.Path:
+    """Local rows are named by machine (generation drifts by box); hosted rows by
+    model, since the machine sending the request does not generate anything."""
+    if model and model != ask.MODEL:
+        return DELIVERABLES / f"oracle.{model.split('/')[-1]}.json"
     return DELIVERABLES / f"oracle.{machine or faithful.machine()}.json"
+
+
+class NoAnswer(Exception):
+    """The endpoint replied with no text: neither an answer nor a decline."""
+
+
+def hosted_generate(model: str, key: str, post=None):
+    """A generator with `ask.generate`'s shape that asks a hosted model instead. The
+    request is the shipped chat (`escalate.request_body`) with the model swapped,
+    built from the same prompt string the local arm sends."""
+    post = post or faithful.retrying(escalate.nvidia_chat)
+
+    def generate(text: str):
+        body = {
+            "model": model,
+            "temperature": ask.TEMPERATURE,
+            "max_tokens": 8192,
+            "messages": [{"role": "system", "content": ask.SYSTEM}, {"role": "user", "content": text}],
+        }
+        parsed = escalate.parse(post("chat/completions", body, key))
+        if not parsed["answer"]:
+            raise NoAnswer
+        return parsed["answer"], {"prompt_tokens": parsed["prompt_tokens"], "output_tokens": parsed["output_tokens"]}
+
+    return generate
 
 
 def oracle_ids(hit_ids: list[str], answer_chunks: list[str], chunks: dict) -> list[str]:
@@ -118,10 +169,13 @@ def run(planned: list[dict], chunks: dict, *, generate=ask.generate, done=None, 
             if p["id"] in rows[arm]:
                 continue
             started = time.monotonic()
+            built = prompt(p["question"], p[arm], chunks)
             try:
-                text, timings = generate(prompt(p["question"], p[arm], chunks))
+                text, timings = generate(built)
                 row = {"answer": text, "refused": ask.refused(text), "failed": False, "timings": timings}
-            except TimeoutError as exc:
+            # OSError covers a timeout and a network error; the rest are a malformed
+            # or empty reply. None of them is an answer or a decline.
+            except (OSError, NoAnswer, KeyError, IndexError, TypeError) as exc:
                 row = {"answer": "", "refused": False, "failed": True, "error": type(exc).__name__}
             row.update(id=p["id"], hits=p[arm], seconds=round(time.monotonic() - started, 1))
             rows[arm][p["id"]] = row
@@ -146,7 +200,7 @@ def delivered(row: dict | None, page_in_prompt: bool = True) -> bool:
     return bool(row) and page_in_prompt and not row["failed"] and not row["refused"]
 
 
-def report(planned: list[dict], rows: dict, out=print) -> dict:
+def report(planned: list[dict], rows: dict, out=print, model: str = ask.MODEL) -> dict:
     """Read from saved rows. A page-found item's oracle row is its control row: the
     prompts are byte-identical, so the file may hold it once."""
 
@@ -172,7 +226,7 @@ def report(planned: list[dict], rows: dict, out=print) -> dict:
         p["id"] for p in paired if delivered(rows["control"].get(p["id"]), False) and not delivered(oracle_row(p["id"]))
     ]
     p_value = score.mcnemar_exact(len(fixed), len(broken))
-    out(f"ORACLE RUN, {ask.MODEL}, shipped prompt{'' if complete else '  -- INCOMPLETE'}")
+    out(f"ORACLE RUN, {model}, shipped prompt{'' if complete else '  -- INCOMPLETE'}")
     out(f"  answerable items: {n}; page absent from the shipped five: {len(absent)}")
     out(f"  failed calls, item left out of both arms: {len(failed_ids)} ({' '.join(failed_ids) or '-'})")
     out(f"  end to end = answer page in the prompt AND answered, over the {len(usable)} usable items:")
@@ -184,9 +238,10 @@ def report(planned: list[dict], rows: dict, out=print) -> dict:
     )
     out(f"    fixed:  {' '.join(fixed) or '-'}")
     out(f"    broken: {' '.join(broken) or '-'}")
-    drift = abs(c_del - CONTROL_DELIVERED_REFERENCE)
+    ref = reference(model)
+    drift = abs(c_del - ref)
     out(
-        f"  control check: {c_del} vs the reference {CONTROL_DELIVERED_REFERENCE} "
+        f"  control check: {c_del} vs the reference {ref} "
         f"-> {'within' if drift <= CONTROL_TOLERANCE else 'OUTSIDE'} {CONTROL_TOLERANCE}"
     )
     gain = len(fixed) - len(broken)
@@ -218,18 +273,27 @@ def main() -> None:
     chunks = score.load_chunks()
     pages = {r["id"]: r["hits"] for r in json.loads(PAGES.read_text())["rows"]}
     planned = plan(items, pages, chunks)
-    path = rows_path()
+    model = argv[argv.index("--model") + 1] if "--model" in argv else ask.MODEL
+    if model not in REFERENCES:
+        sys.exit(f"no control reference for {model}; add one before its first run")
+    path = rows_path(model=model)
     saved = json.loads(path.read_text()) if path.exists() else None
     rows = saved["rows"] if saved else None
     if "--report" not in argv:
+        generate = ask.generate
+        if model != ask.MODEL:
+            key = faithful.env_key(faithful.NVIDIA_KEY_VAR)
+            if not key:
+                sys.exit(f"no {faithful.NVIDIA_KEY_VAR} in the environment or .env; nothing called")
+            generate = hosted_generate(model, key)
 
         def save(r):
-            path.write_text(json.dumps({"model": ask.MODEL, "machine": faithful.machine(), "rows": r}, indent=1))
+            path.write_text(json.dumps({"model": model, "machine": faithful.machine(), "rows": r}, indent=1))
 
-        rows = run(planned, chunks, done=rows, save=save)
+        rows = run(planned, chunks, generate=generate, done=rows, save=save, log=lambda *a: print(*a, flush=True))
     if rows is None:
         sys.exit(f"no saved rows at {path}")
-    report(planned, rows)
+    report(planned, rows, model=model)
 
 
 if __name__ == "__main__":

@@ -140,3 +140,58 @@ def test_the_saved_rows_hold_the_copy_for_the_last_found_item():
         log=lambda *_: None,
     )
     assert "found" in saved["json_copy"]["oracle"]
+
+
+# The hosted arm: the model the live page serves, through NVIDIA's endpoint.
+
+
+def test_the_hosted_request_is_the_shipped_chat_with_only_the_model_swapped():
+    from rag import escalate
+    from rag.screen import Page
+
+    c = _chunks()
+    sent = []
+    gen = oracle.hosted_generate("some/model", "key", post=lambda p, body, k: sent.append(body) or _reply("ok [1]"))
+    gen(oracle.prompt("q", HITS, c))
+    want = {**escalate.request_body("q", [Page(c[i]) for i in HITS]), "model": "some/model"}
+    assert sent == [want]
+
+
+def _reply(text):
+    return {"choices": [{"message": {"content": text}}], "usage": {"prompt_tokens": 1, "completion_tokens": 2}}
+
+
+def test_an_empty_hosted_reply_is_a_failed_row_not_an_answer():
+    c = _chunks()
+    planned = oracle.plan(_items()[:1], {"found": HITS}, c)
+    gen = oracle.hosted_generate("m", "k", post=lambda *a: _reply(""))
+    r = oracle.run(planned, c, generate=gen, log=lambda *_: None)["control"]["found"]
+    assert r["failed"] and not r["refused"]
+
+
+def test_a_network_error_is_a_failed_row_and_the_run_goes_on():
+    import urllib.error
+
+    c = _chunks()
+    planned = oracle.plan(_items(), {"found": HITS, "missed": HITS}, c)
+    calls = iter([urllib.error.URLError("down"), ("a [1]", {}), ("a [5]", {})])
+
+    def gen(p):
+        r = next(calls)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    rows = oracle.run(planned, c, generate=gen, log=lambda *_: None)
+    assert rows["control"]["found"]["failed"] and not rows["control"]["missed"]["failed"]
+
+
+def test_each_generator_is_checked_against_its_own_reference():
+    assert oracle.reference(oracle.ask.MODEL) == 47
+    assert oracle.reference(oracle.HOSTED_MODEL) == 52
+
+
+def test_the_hosted_rows_do_not_overwrite_the_local_rows():
+    assert oracle.rows_path(model=oracle.HOSTED_MODEL) != oracle.rows_path(model=oracle.ask.MODEL)
+    # the local run keeps writing the file its first run wrote
+    assert oracle.rows_path(model=oracle.ask.MODEL) == oracle.rows_path()
