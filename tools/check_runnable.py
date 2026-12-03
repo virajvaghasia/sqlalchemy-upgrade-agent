@@ -118,6 +118,13 @@ ENV_MARKERS = {
     "psql": "needs a running database",
 }
 
+# Commands that contain an ENV marker but need none of what it stands for. Kept
+# narrow on purpose: each entry is one exact command prefix with its reason, so a
+# heavy command cannot slip through by sharing a module name.
+RUN_DESPITE_MARKER = {
+    "rag.judge --release-tally": "reads only the committed review sheet in deliverables/",
+}
+
 # An output that is true of THIS machine and no other — a platform-specific
 # filename, a CPU architecture. The command is fine; the output cannot be
 # universal, so the doc says so where a reader sees it rather than the tool
@@ -167,7 +174,7 @@ class Block:
         if any(m in c for m in MUTATION_MARKERS):
             return "MUTATION", "describes output after an edit not in the repo"
         for marker, why in ENV_MARKERS.items():
-            if marker in c:
+            if marker in c and not any(r in c for r in RUN_DESPITE_MARKER):
                 return "ENV", why
         # A "command" with no shell-ish token is an English description.
         if not re.search(

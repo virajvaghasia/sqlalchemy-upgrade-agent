@@ -887,3 +887,55 @@ def test_the_release_sheet_carries_the_cited_page_and_leaves_every_verdict_blank
     verdicts = [ln for ln in sheet.splitlines() if ln.startswith("Verdict:")]
     assert verdicts == ["Verdict: "]
     assert "REAL" not in sheet.split("Verdict:")[1]
+
+
+def _sheet(*entries):
+    """A filled release sheet: (id, kind, verdict line) per warning."""
+    out = ["# Release-check review", ""]
+    for i, kind, verdict in entries:
+        out += [f"## {i} · {kind}", "", "**Question:** q", "", f"Verdict: {verdict}", ""]
+    return "\n".join(out)
+
+
+def test_the_tally_reads_each_check_against_the_pre_written_bar(tmp_path):
+    p = tmp_path / "s.md"
+    p.write_text(
+        _sheet(
+            ("g1", "old_version_source", "REAL. fails on 2.0"),
+            ("g2", "old_version_source", "FALSE ALARM. same text in 2.0"),
+            ("g3", "old_version_source", "FALSE ALARM"),
+            ("g4", "ungrounded_call", "REAL"),
+            ("g5", "ungrounded_call", "FALSE ALARM"),
+        )
+    )
+    t = judge.release_tally(p)
+    assert t["old_version_source"] == {"real": 1, "ruled": 3, "blank": 0, "ships": False}
+    # exactly half is the bar, and the bar is "at least half"
+    assert t["ungrounded_call"] == {"real": 1, "ruled": 2, "blank": 0, "ships": True}
+
+
+def test_the_tally_never_ships_a_check_with_a_blank_verdict(tmp_path):
+    p = tmp_path / "s.md"
+    p.write_text(_sheet(("g1", "ungrounded_call", "REAL"), ("g2", "ungrounded_call", "")))
+    t = judge.release_tally(p)["ungrounded_call"]
+    assert t["blank"] == 1 and not t["ships"]
+
+
+def test_the_tally_does_not_read_false_alarm_as_real(tmp_path):
+    """'FALSE ALARM' contains no 'REAL', but a reason after it might: only the word
+    that opens the verdict counts."""
+    p = tmp_path / "s.md"
+    p.write_text(_sheet(("g1", "old_version_source", "FALSE ALARM. the REAL problem is elsewhere")))
+    assert judge.release_tally(p)["old_version_source"]["real"] == 0
+
+
+def test_regenerating_the_sheet_refuses_to_overwrite_verdicts(tmp_path):
+    rows = [{"id": "g1", "hits": ["c1", "c2"], "answer": "Use it [2].", "refused": False, "empty": False}]
+    checked = judge.release_rows(rows, {"g1": "q1"}, _chunks())
+    out = tmp_path / "sheet.md"
+    out.write_text(_sheet(("g1", "old_version_source", "REAL")))
+    import pytest
+
+    with pytest.raises(SystemExit):
+        judge.release_sheet(checked, out, "test rows")
+    assert "Verdict: REAL" in out.read_text()

@@ -296,8 +296,14 @@ def release_sheet(checked: list[dict], path: pathlib.Path, source_label: str) ->
     """One section per warning with everything needed to rule on it, verdicts blank.
 
     This writes the sheet and never fills it: whether a warning is real is a person's
-    reading, the same as every other review sheet in deliverables/.
+    reading, the same as every other review sheet in deliverables/. It also refuses
+    to write over a sheet that already holds a verdict, so re-running the command
+    cannot erase a reading.
     """
+    if path.exists() and any(
+        ln.startswith("Verdict:") and ln[len("Verdict:") :].strip() for ln in path.read_text().splitlines()
+    ):
+        sys.exit(f"{path} already holds verdicts; pass --sheet <another path> to write a fresh one")
     lines = [
         "# Release-check review",
         "",
@@ -337,6 +343,31 @@ def release_sheet(checked: list[dict], path: pathlib.Path, source_label: str) ->
             lines += ["**Answer:**", "", "````markdown", c["answer"], "````", "", "Verdict: ", ""]
     path.write_text("\n".join(lines))
     return n
+
+
+def release_tally(path: pathlib.Path) -> dict[str, dict]:
+    """Read a filled release sheet and apply the bar written before the run.
+
+    Only the first words of a verdict count ("REAL" or "FALSE ALARM"); a reason may
+    follow. A blank verdict means the reading is unfinished, so the check does not
+    ship whatever the rest says.
+    """
+    out: dict[str, dict] = {}
+    kind = None
+    for ln in path.read_text().splitlines():
+        if ln.startswith("## ") and " · " in ln:
+            kind = ln.split(" · ", 1)[1].strip()
+        elif ln.startswith("Verdict:") and kind:
+            v = ln[len("Verdict:") :].strip().upper()
+            t = out.setdefault(kind, {"real": 0, "ruled": 0, "blank": 0, "ships": False})
+            if not v:
+                t["blank"] += 1
+            else:
+                t["ruled"] += 1
+                t["real"] += v.startswith("REAL")
+    for t in out.values():
+        t["ships"] = t["blank"] == 0 and t["ruled"] > 0 and t["real"] / t["ruled"] >= RELEASE_BAR
+    return out
 
 
 def citation_report(answer: str, n_sources: int) -> dict:
@@ -962,6 +993,16 @@ def main() -> None:
         print("A human rules on these. This script does not.")
         return
 
+    if "--release-tally" in argv:
+        sheet = pathlib.Path(_arg(argv, "--release-tally", str(DELIVERABLES / RELEASE_SHEET)))
+        print(f"verdicts read from {sheet.name}, bar {RELEASE_BAR:.0%} REAL:")
+        for kind, t in release_tally(sheet).items():
+            share = t["real"] / max(1, t["ruled"])
+            verdict = "SHIPS to the page" if t["ships"] else "stays offline"
+            blank = f", {t['blank']} blank" if t["blank"] else ""
+            print(f"  {kind}: {t['real']} of {t['ruled']} REAL = {share:.0%}{blank} -> {verdict}")
+        return
+
     if "--release-checks" in argv:
         # Reads saved answers and their saved page ids; asks no model.
         from rag import score
@@ -1012,7 +1053,10 @@ def main() -> None:
         return
 
     if "--citations" not in argv:
-        sys.exit(__doc__.strip().splitlines()[0] + "\n\n  pass --citations, --report, --open-cell or --release-checks")
+        sys.exit(
+            __doc__.strip().splitlines()[0]
+            + "\n\n  pass --citations, --report, --open-cell, --release-checks or --release-tally"
+        )
 
     rows = judge_rows(items)
     report(rows, aggregate(rows))
