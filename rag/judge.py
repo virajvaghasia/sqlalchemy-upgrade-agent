@@ -180,6 +180,165 @@ def ungrounded_calls(answer: str, source_texts: list[str], question: str = "") -
     return out
 
 
+def release_checks(answer: str, sources: list[dict], question: str = "") -> list[dict]:
+    """Warnings worth showing beside an answer before anyone relies on it.
+
+    `sources` is the page-shaped list the demo builds: `{n, version, text, ...}`
+    per page put in the prompt. Two checks, both deterministic and cheap enough to
+    run on every live answer:
+
+    - `ungrounded_call`: a dotted call in the answer's code that none of the five
+      pages mentions. `ungrounded_calls` unchanged; it measures groundedness, not
+      existence, so the warning says "in none of the sources", never "does not exist".
+    - `old_version_source`: a page the answer CITES that comes from the 1.4 docs.
+      Retrieval keeps 1.4 pages unless a 2.0 page is a word-for-word twin, so a
+      1.4-only page can reach the prompt and be the thing an answer rests on. Many
+      such pages are still right on 2.0; the warning asks the reader to check, it
+      does not say the page is wrong.
+
+    A refusal gets no warnings: it asks the reader to rely on nothing. A citation
+    to a page number that does not exist is the citation check's business, not
+    this one's.
+    """
+    from rag.demo import split_citation_groups
+
+    if ask.refused(answer):
+        return []
+    out = []
+    calls = ungrounded_calls(answer, [s["text"] for s in sources], question)
+    if calls:
+        out.append(
+            {
+                "kind": "ungrounded_call",
+                "detail": ", ".join(f"`{c}`" for c in calls),
+                "sources": [],
+            }
+        )
+    by_n = {s["n"]: s for s in sources}
+    old = [
+        n
+        for n in citations(split_citation_groups(answer))
+        if n in by_n and not str(by_n[n].get("version", "")).startswith("2.")
+    ]
+    if old:
+        out.append(
+            {
+                "kind": "old_version_source",
+                "detail": ", ".join(f"[{n}] is from the {by_n[n]['version']} docs" for n in old),
+                "sources": old,
+            }
+        )
+    return out
+
+
+# WRITTEN BEFORE THE FIRST RUN. A check goes on the live page only if a person reading
+# its flagged answers rules at least this share of them REAL: for `ungrounded_call`, the
+# call is wrong or unsupported for the question; for `old_version_source`, the cited 1.4
+# text is wrong or misleading on 2.0.51. Below the bar the check stays an offline report,
+# because a warning that is usually a false alarm teaches readers to ignore warnings.
+RELEASE_BAR = 0.5
+RELEASE_ROWS = "model-screen.json"  # the page's model, on the prompt the page ships
+RELEASE_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+RELEASE_SHEET = "RELEASE-CHECK-REVIEW.md"
+
+
+def page_sources(hit_ids: list[str], chunks: dict) -> list[dict]:
+    """Saved page ids back into the shape the demo shows, numbered as the prompt was."""
+    out = []
+    for n, cid in enumerate(hit_ids, 1):
+        c = chunks[cid]
+        out.append(
+            {
+                "n": n,
+                "id": cid,
+                "version": c["sqlalchemy_version"],
+                "path": c["source_path"],
+                "heading": " > ".join(c["heading_path"]) if isinstance(c["heading_path"], list) else c["heading_path"],
+                "text": c["text"],
+            }
+        )
+    return out
+
+
+def release_rows(rows: list[dict], questions: dict[str, str], chunks: dict) -> list[dict]:
+    """Every ANSWERED row with the warnings the page would have shown beside it."""
+    out = []
+    for r in rows:
+        if str(r.get("empty")) == "True" or str(r.get("refused")) == "True" or not r.get("answer"):
+            continue
+        sources = page_sources(r["hits"], chunks)
+        out.append(
+            {
+                "id": r["id"],
+                "question": questions.get(r["id"], ""),
+                "answer": r["answer"],
+                "sources": sources,
+                "warnings": release_checks(r["answer"], sources, questions.get(r["id"], "")),
+            }
+        )
+    return out
+
+
+def release_report(checked: list[dict], out=print) -> dict:
+    counts = {}
+    for kind in ("ungrounded_call", "old_version_source"):
+        ids = [c["id"] for c in checked if any(w["kind"] == kind for w in c["warnings"])]
+        counts[kind] = ids
+        out(f"{kind}: {len(ids)} of {len(checked)} answered")
+        for c in checked:
+            for w in c["warnings"]:
+                if w["kind"] == kind:
+                    out(f"  {c['id']}  {w['detail']}")
+    return counts
+
+
+def release_sheet(checked: list[dict], path: pathlib.Path, source_label: str) -> int:
+    """One section per warning with everything needed to rule on it, verdicts blank.
+
+    This writes the sheet and never fills it: whether a warning is real is a person's
+    reading, the same as every other review sheet in deliverables/.
+    """
+    lines = [
+        "# Release-check review",
+        "",
+        f"Rows: `{source_label}`. Generated by `uv run python -m rag.judge --release-checks --sheet`.",
+        "",
+        f"Rule, fixed before the run: a check ships to the live page only if at least "
+        f"{RELEASE_BAR:.0%} of its warnings below are ruled REAL.",
+        "",
+        "- `ungrounded_call`: REAL if the call is wrong, or unsupported for this question.",
+        "- `old_version_source`: REAL if the cited 1.4 text is wrong or misleading on 2.0.51.",
+        "",
+        "Write REAL or FALSE ALARM in each verdict line. This tool leaves them blank.",
+        "",
+    ]
+    n = 0
+    for c in checked:
+        for w in c["warnings"]:
+            n += 1
+            lines += [
+                f"## {c['id']} · {w['kind']}",
+                "",
+                f"**Question:** {c['question']}",
+                "",
+                f"**Warning:** {w['detail']}",
+                "",
+            ]
+            for s in c["sources"]:
+                if s["n"] in w["sources"]:
+                    lines += [
+                        f"**Cited page [{s['n']}]** `{s['id']}` {s['version']} · {s['path']} · {s['heading']}",
+                        "",
+                        "```text",
+                        s["text"],
+                        "```",
+                        "",
+                    ]
+            lines += ["**Answer:**", "", "````markdown", c["answer"], "````", "", "Verdict: ", ""]
+    path.write_text("\n".join(lines))
+    return n
+
+
 def citation_report(answer: str, n_sources: int) -> dict:
     """Everything checkable about an answer's citations without reading it.
 
@@ -803,6 +962,24 @@ def main() -> None:
         print("A human rules on these. This script does not.")
         return
 
+    if "--release-checks" in argv:
+        # Reads saved answers and their saved page ids; asks no model.
+        from rag import score
+
+        src = pathlib.Path(_arg(argv, "--release-checks", str(DELIVERABLES / RELEASE_ROWS)))
+        saved = json.loads(src.read_text())
+        model = _arg(argv, "--model", RELEASE_MODEL)
+        rows = saved["rows"] if "rows" in saved else saved[model]
+        checked = release_rows(rows, {i["id"]: i["question"] for i in items}, score.load_chunks())
+        label = src.name if "rows" in saved else f"{src.name} · {model}"
+        print(f"RELEASE CHECKS on {label}")
+        release_report(checked)
+        if "--sheet" in argv:
+            out = pathlib.Path(_arg(argv, "--sheet", str(DELIVERABLES / RELEASE_SHEET)))
+            n = release_sheet(checked, out, label)
+            print(f"{n} warnings to rule on -> {out}. A person rules on these; this script does not.")
+        return
+
     if "--report" in argv:
         # The Phase 4 gate in one command. Retrieval is measured live because
         # it is cheap; everything about the answers is read from saved runs,
@@ -835,7 +1012,7 @@ def main() -> None:
         return
 
     if "--citations" not in argv:
-        sys.exit(__doc__.strip().splitlines()[0] + "\n\n  pass --citations, --report or --open-cell")
+        sys.exit(__doc__.strip().splitlines()[0] + "\n\n  pass --citations, --report, --open-cell or --release-checks")
 
     rows = judge_rows(items)
     report(rows, aggregate(rows))
