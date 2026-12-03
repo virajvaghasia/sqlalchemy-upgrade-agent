@@ -59,6 +59,15 @@ NVIDIA's free endpoint), same saved pages, same shipped prompt, same bars as abo
 Generation is remote, so the machine does not matter here; the rows are named by
 model, not by machine.
 
+HOSTED RESULT, 2026-12-02 (`oracle.nemotron-3-ultra-550b-a55b.json`), 124 calls, none failed:
+- Control 52/91, exactly the reference. Oracle 81/91. Over the 33 page-absent
+  items: 29 fixed, 0 broken, p = 3.7e-09. Under the pre-written rule: SEARCH IS THE
+  MAIN LIMIT. The prediction (about 26) was low, as qwen's was.
+- 28 of the 29 fixed answers cite the inserted page (`g060` does not); for qwen it
+  is 14 of 22, so "delivered" overstates what qwen did with the page more than it
+  does for this model. The report prints both.
+- With the right page guaranteed this model still declines or misses on 10 of 91.
+
     uv run python -m rag.oracle            # run (resumable), then report
     uv run python -m rag.oracle --report   # report from the saved rows only
     uv run python -m rag.oracle --model nvidia/nemotron-3-ultra-550b-a55b [--report]
@@ -225,6 +234,14 @@ def report(planned: list[dict], rows: dict, out=print, model: str = ask.MODEL) -
     broken = [
         p["id"] for p in paired if delivered(rows["control"].get(p["id"]), False) and not delivered(oracle_row(p["id"]))
     ]
+    # Delivered does not say the answer USED the inserted page. It always sits at
+    # rank DEFAULT_K, so a fixed answer citing that number did.
+    from rag import judge
+    from rag.demo import split_citation_groups
+
+    fixed_citing = [
+        i for i in fixed if ask.DEFAULT_K in judge.citations(split_citation_groups(oracle_row(i)["answer"]))
+    ]
     p_value = score.mcnemar_exact(len(fixed), len(broken))
     out(f"ORACLE RUN, {model}, shipped prompt{'' if complete else '  -- INCOMPLETE'}")
     out(f"  answerable items: {n}; page absent from the shipped five: {len(absent)}")
@@ -238,6 +255,10 @@ def report(planned: list[dict], rows: dict, out=print, model: str = ask.MODEL) -
     )
     out(f"    fixed:  {' '.join(fixed) or '-'}")
     out(f"    broken: {' '.join(broken) or '-'}")
+    out(
+        f"  fixed answers that cite the inserted page [{ask.DEFAULT_K}]: {len(fixed_citing)} of {len(fixed)}"
+        f"{'' if len(fixed_citing) == len(fixed) else ' (not: ' + ' '.join(i for i in fixed if i not in fixed_citing) + ')'}"
+    )
     ref = reference(model)
     drift = abs(c_del - ref)
     out(
@@ -261,6 +282,7 @@ def report(planned: list[dict], rows: dict, out=print, model: str = ask.MODEL) -
         "oracle": o_del,
         "fixed": fixed,
         "broken": broken,
+        "fixed_citing_page": fixed_citing,
         "paired": len(paired),
         "p": p_value,
         "verdict": verdict,

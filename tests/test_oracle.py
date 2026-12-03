@@ -195,3 +195,16 @@ def test_the_hosted_rows_do_not_overwrite_the_local_rows():
     assert oracle.rows_path(model=oracle.HOSTED_MODEL) != oracle.rows_path(model=oracle.ask.MODEL)
     # the local run keeps writing the file its first run wrote
     assert oracle.rows_path(model=oracle.ask.MODEL) == oracle.rows_path()
+
+
+def test_the_report_counts_fixed_answers_that_cite_the_inserted_page():
+    """Delivered says the page was there and the model answered; it does not say the
+    answer used it. The inserted page always sits at [5], so a fixed answer that
+    cites [5], alone or in a group like [2, 5], used it."""
+    c = _chunks()
+    items = _items()[1:] + [{"id": "missed2", "question": "q3", "answerable": True, "answer_chunks": ["c8"]}]
+    planned = oracle.plan(items, {"missed": HITS, "missed2": HITS}, c)
+    answers = iter(["no [1]", "uses it [2, 5]", "no [1]", "ignores it [1]"])
+    rows = oracle.run(planned, c, generate=lambda p: (next(answers), {}), log=lambda *_: None)
+    got = oracle.report(planned, rows, out=lambda *_: None)
+    assert got["fixed"] == ["missed", "missed2"] and got["fixed_citing_page"] == ["missed"]
