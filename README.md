@@ -62,7 +62,7 @@ Overflow and GitHub. 9 have no answer in the docs, on purpose.
 | the hosted model asked again on the shipped prompt (2026-11-15) | **52 of 91** delivered (0.57; 53 in September, one question changed); it now answers **2** of the 9 unanswerable questions, both by quoting the pages and saying what they do not cover (automatic count, not reviewed by a person) |
 | four newer free hosted models on the same 100 questions | none replaced it: the one that delivered more (58 of 91) also answered **5** of the 9 unanswerable questions and took a median 61 s |
 | send only qwen's declines to nemotron | 0.42 → at most **0.53**, $1.81 per 1000 questions *if paid* (all calls were free credits) |
-| right page **guaranteed** in the prompt: when search missed it, it replaces page 5, nothing else changes | nemotron **52 → 81** of 91 delivered: 29 fixed, 0 broken, p = 3.7e-09, and 28 of the 29 cite that page. qwen (Mac) 46 → 68 of 88, 14 of its 22 fixes citing it. **Search, not the model, is the main limit** (`rag.oracle`, rule written before each run) |
+| right page **guaranteed** in the prompt: when search missed it, it replaces page 5, nothing else changes | nemotron **52 → 81** of 91 delivered: 29 fixed, 0 broken, p = 3.7e-09, and 28 of the 29 cite that page. qwen (Mac) 46 → 68 of 88, 14 of its 22 fixes citing it; a second Mac sitting a day later gave the same 22, with no question changing. **Search, not the model, is the main limit** (`rag.oracle`, rule written before each run) |
 | a pull request that removes the reranker | **blocked** by the CI quality gate, naming question `g017` |
 
 *Supported* means a judge model found every claim in the pages given; it is not *correct*, which is
@@ -272,17 +272,17 @@ silently never runs.
 | [`experiments/`](experiments/) | the SQLAlchemy 1.4 app under test, written in 1.4 style on purpose, and the scripts that measured what 2.0 breaks |
 | [`space/`](space/) | the demo page and its Modal deployment |
 | [`tools/`](tools/) | checks: every `# runnable` block in the docs reproduces, answers execute on 2.0.51, the page works in a browser |
-| [`tests/`](tests/) | 695 tests |
+| [`tests/`](tests/) | 698 tests |
 | `Dockerfile`, `Dockerfile.service`, `docker-compose.yml` | the 1.4 app with Postgres; the demo page; Qdrant |
 | [`.github/workflows/`](.github/workflows/) | CI (tests, docs, 2.0 evidence, both images, lint) and the quality gate |
 
 ```
 # runnable: uv run pytest --collect-only 2>&1 | grep -E 'collected'
-695 tests collected in 12.72s
+698 tests collected in 12.72s
 ```
 
 Ten tests need local setup and skip without it: five need Qdrant running, five need the generated
-corpus. Without Qdrant, 690 pass and 5 skip; in a fresh clone, 685 pass and 10 skip. The 5 Qdrant tests were last run with it up at 663 collected.
+corpus. Without Qdrant, 693 pass and 5 skip; in a fresh clone, 688 pass and 10 skip. The 5 Qdrant tests were last run with it up at 663 collected.
 
 ## Limits
 

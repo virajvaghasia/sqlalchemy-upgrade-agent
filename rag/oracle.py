@@ -79,6 +79,15 @@ into its own file (`--repeat`), with the same bars and the same control check.
 - Whatever it says, the qwen figure stays labelled as the Mac's: two sittings on
   one box show it repeats, not that another box agrees.
 
+SECOND SITTING RESULT, 2026-12-03 (`oracle.Darwin-arm64.repeat.json`): it reproduces.
+- Control 46/88, oracle 68/88, 22 fixed, 0 broken, p = 4.8e-07, the same 22 ids,
+  14 of them citing the inserted page: SEARCH IS THE MAIN LIMIT again.
+- Delivered status changed on 0 of 88 items in either arm. 90 of 91 control answers
+  are byte-identical to the first sitting's; the exception, `g050`, is answered both
+  times in different words. The same three items timed out both times.
+- The prediction was right on every count. This Mac has drifted between days before,
+  and did not here: one pair of sittings, so "repeats on this box", nothing wider.
+
     uv run python -m rag.oracle            # run (resumable), then report
     uv run python -m rag.oracle --repeat   # the second sitting, then report and compare
     uv run python -m rag.oracle --report   # report from the saved rows only
