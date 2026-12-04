@@ -9,10 +9,14 @@ Phase 2, Step 4 — one command, one score, and the parts of it that flatter us.
     uv run python -m rag.score --refusals      # refusal accuracy, generation, printed apart
     uv run python -m rag.score --absents       # why the missed items are missed
 
-Two flags freeze an earlier row for a re-measure, and they are NOT interchangeable:
+Flags freeze an earlier row for a re-measure, and they are NOT interchangeable:
 
-    --no-rerank                 hybrid without seat-5 CE  -- the BM25 hybrid row
-    --dense-only --no-rerank    dense + twin collapse     -- the twin-collapse row
+    --no-glossary                            shipped search before the symptom glossary (58 of 91)
+    --no-glossary --no-rerank                hybrid without seat-5 CE  -- the BM25 hybrid row
+    --dense-only --no-rerank                 dense + twin collapse     -- the twin-collapse row
+
+Every row before 2026-12-04 predates the glossary, so a re-measure of one needs
+`--no-glossary` too (dense-only never reaches BM25, so the glossary cannot touch it).
 
 `--dense-only` ALONE is neither row. It turns off BM25 and leaves the reranker
 on, a combination that has never shipped; it scores 0.53 where the twin-collapse row is
@@ -234,6 +238,7 @@ def score_items(
     *,
     hybrid: bool | None = None,
     rerank: bool | None = None,
+    glossary: bool | None = None,
 ) -> list[dict]:
     """One row per item. `retrieve` is injected so tests need no Qdrant.
 
@@ -245,7 +250,9 @@ def score_items(
     if retrieve is None:
         from rag import index
 
-        overrides: dict[str, Any] = {k: v for k, v in (("hybrid", hybrid), ("rerank", rerank)) if v is not None}
+        overrides: dict[str, Any] = {
+            k: v for k, v in (("hybrid", hybrid), ("rerank", rerank), ("glossary", glossary)) if v is not None
+        }
         retrieve = lambda q: [h.payload["chunk_id"] for h in index.retrieve(q, limit=DEPTH, **overrides)]
 
     rows = []
@@ -578,14 +585,17 @@ def main() -> None:
     # None = index.retrieve's shipped default; a flag is the only override.
     hybrid = False if "--dense-only" in argv else None
     rerank = False if "--no-rerank" in argv else None
+    glossary = False if "--no-glossary" in argv else None
     modes = []
+    if glossary is False:
+        modes.append("no-glossary")
     if hybrid is False:
         modes.append("dense-only")
     if rerank is False:
         modes.append("no-rerank")
     if modes:
         print(f"mode: {', '.join(modes)}\n")
-    rows = score_items(items, chunks, hybrid=hybrid, rerank=rerank)
+    rows = score_items(items, chunks, hybrid=hybrid, rerank=rerank, glossary=glossary)
     report(rows)
     if "--absents" in argv:
         # Printed after the curve, because it only makes sense once you know
