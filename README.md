@@ -23,7 +23,7 @@ Modal · Langfuse · MCP · GitHub Actions.
 
 ```mermaid
 flowchart LR
-    Q[question] --> S["search 3,284 doc passages<br/>meaning (bge-m3) + keywords (BM25)"]
+    Q[question] --> S["search 3,284 doc passages<br/>meaning (bge-m3) + keywords (BM25,<br/>plus doc words for known 2.0 errors)"]
     S --> D[drop duplicate 1.4/2.0 copies]
     D --> R["reranker may promote<br/>one page into the top 5"]
     R --> P["prompt: rules + the 5 pages"]
@@ -52,7 +52,7 @@ Overflow and GitHub. 9 have no answer in the docs, on purpose.
 
 | measure | result |
 |---|---|
-| right page among the five shown (retrieval) | **64%** of 91 answerable, ±9.7 points; was 49% before the retrieval improvements |
+| right page among the five shown (retrieval) | **68%** (62 of 91 answerable), ±9.4 points; was 49% before the retrieval improvements and 64% before the symptom glossary (below) |
 | right page shown **and** answered, local `qwen2.5-coder:7b` | **0.42** (lab GPU) / 0.43 (Mac), measured before the citation fix shipped |
 | same, hosted `nemotron-3-ultra-550b` (the demo) | **0.58**; 16 questions gained, 1 lost vs qwen |
 | answers citing none of their pages, before → after one added prompt sentence | **65% → 10%** (Mac), **43% → 8%** (lab GPU) |
@@ -63,6 +63,8 @@ Overflow and GitHub. 9 have no answer in the docs, on purpose.
 | four newer free hosted models on the same 100 questions | none replaced it: the one that delivered more (58 of 91) also answered **5** of the 9 unanswerable questions and took a median 61 s |
 | send only qwen's declines to nemotron | 0.42 → at most **0.53**, $1.81 per 1000 questions *if paid* (all calls were free credits) |
 | right page **guaranteed** in the prompt: when search missed it, it replaces page 5, nothing else changes | nemotron **52 → 81** of 91 delivered: 29 fixed, 0 broken, p = 3.7e-09, and 28 of the 29 cite that page. qwen (Mac) 46 → 68 of 88, 14 of its 22 fixes citing it; a second Mac sitting a day later gave the same 22, with no question changing. **Search, not the model, is the main limit** (`rag.oracle`, rule written before each run) |
+| a symptom glossary for keyword search: 18 hand-written rows from the 23 breakages, mapping an error or symptom to the words the docs use for its cause, added to the BM25 query only | **58 → 62** of 91: 4 fixed (`g009 g020 g052 g057`), 0 broken, p = 0.125, so it passes the shipping rule but is not a proven gain. Same 4 on Qdrant and in memory. It fires on 32 of 91 questions; 2 of the 4 fixes are real Stack Overflow questions, 2 were written here from the same breakages list. Sending the words to the meaning search too fixed 8 and broke 4, and was rejected (rule written before scoring) |
+| two rules preferring 2.0 pages over 1.4 pages in the five | rejected: one broke 4 questions, the other 7, because the answer key credits a 1.4 page on 16 questions |
 | a pull request that removes the reranker | **blocked** by the CI quality gate, naming question `g017` |
 
 *Supported* means a judge model found every claim in the pages given; it is not *correct*, which is
@@ -143,9 +145,9 @@ RAG_DENSE=memory uv run sqla-upgrade ask "why can't I call engine.execute any mo
 **Reproduce the numbers:**
 
 ```bash
-make test          # 683 tests
+make test          # 706 tests
 make lint          # ruff, ruff format, mypy
-make gate          # starts Qdrant; recall@5 58/91 = 0.64 against the committed baseline
+make gate          # starts Qdrant; recall@5 62/91 = 0.68 against the committed baseline
 uv run python -m rag.judge --report    # the answer-quality report cards, from saved rows (needs Qdrant)
 ```
 
@@ -272,20 +274,23 @@ silently never runs.
 | [`experiments/`](experiments/) | the SQLAlchemy 1.4 app under test, written in 1.4 style on purpose, and the scripts that measured what 2.0 breaks |
 | [`space/`](space/) | the demo page and its Modal deployment |
 | [`tools/`](tools/) | checks: every `# runnable` block in the docs reproduces, answers execute on 2.0.51, the page works in a browser |
-| [`tests/`](tests/) | 698 tests |
+| [`tests/`](tests/) | 706 tests |
 | `Dockerfile`, `Dockerfile.service`, `docker-compose.yml` | the 1.4 app with Postgres; the demo page; Qdrant |
 | [`.github/workflows/`](.github/workflows/) | CI (tests, docs, 2.0 evidence, both images, lint) and the quality gate |
 
 ```
 # runnable: uv run pytest --collect-only 2>&1 | grep -E 'collected'
-698 tests collected in 12.72s
+706 tests collected in 12.72s
 ```
 
 Ten tests need local setup and skip without it: five need Qdrant running, five need the generated
-corpus. Without Qdrant, 693 pass and 5 skip; in a fresh clone, 688 pass and 10 skip. The 5 Qdrant tests were last run with it up at 663 collected.
+corpus. Without Qdrant, 701 pass and 5 skip; in a fresh clone, 696 pass and 10 skip. With Qdrant up, all 706 pass (2026-12-04).
 
 ## Limits
 
+- Every answer figure above was measured with search as it was before the symptom glossary
+  (2026-12-04). The glossary changed the top five pages for 24 of the 100 questions; no answers
+  were generated again with it, so its effect on what users read is not measured.
 - *Supported* is not *correct*: the judge called three wrong answers fully supported.
 - The hosted model's numbers do not describe the local one, and generation figures differ by machine.
 - Latency is measured on one Mac. The hosted page runs the same search on two shared CPU cores and
