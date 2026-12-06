@@ -39,6 +39,20 @@ RULE AND PREDICTION, WRITTEN BEFORE THE FIRST CALL (2026-12-06):
   `g009 g020 g052` and timed out on `g057`. That is why the prediction is not 4.
 This is a Mac run, so the result is a Mac screen.
 
+RESULT, 2026-12-06, Mac (`glossary-answers.Darwin-arm64.json`), 126 calls, 2 timed out:
+- Before 45/89, with the glossary 46/89. Over the 22 usable changed items: 3 fixed
+  (`g009 g020 g057`), 2 broken (`g017 g083`), p = 1. Under the pre-written rule:
+  NO READING, between the two bars. The bars were not moved.
+- Control 45 against the reference 46: within tolerance. No unanswerable item was
+  newly answered (`g010` declined in both arms).
+- The prediction was wrong in which items moved: `g057` delivered, `g052` did not
+  (its page at rank 5, declined), and 2 broke where 0-1 was predicted.
+- Both broken items kept their answer page in the five (`g017` at rank 5 both times,
+  `g083` rank 4 -> 5). The glossary changed the OTHER pages, and qwen declined. So a
+  top-5 recall gain is not free: changing the company a page keeps can cost an answer
+  it already gave. The retrieval gate cannot see this; it only checks the page is there.
+- `g004` timed out in the glossary arm and `g079` in both, so they are left out.
+
     uv run python -m rag.glossary_answers            # run (resumable), then report
     uv run python -m rag.glossary_answers --report   # report from the saved rows only
 """
