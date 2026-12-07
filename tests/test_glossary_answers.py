@@ -86,3 +86,20 @@ def test_a_failed_call_leaves_the_item_out_of_both_arms():
 
 def test_the_shipped_k_is_used():
     assert all(len(p["before"]) <= ask.DEFAULT_K for p in _planned())
+
+
+def test_hosted_rows_get_their_own_file_and_their_own_control():
+    assert ga.rows_path(model=ga.HOSTED_MODEL).name == "glossary-answers.nemotron-3-ultra-550b-a55b.json"
+    assert ga.rows_path(machine="M", model=ask.MODEL).name == "glossary-answers.M.json"
+
+    def gen(text):
+        return "yes [1]", {}
+
+    lines = []
+    ga.report(
+        _planned(),
+        ga.run(_planned(), _chunks(), generate=gen, log=lambda *a: None),
+        out=lines.append,
+        model=ga.HOSTED_MODEL,
+    )
+    assert any("reference 52" in line for line in lines) and ga.HOSTED_MODEL in lines[0]

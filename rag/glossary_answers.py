@@ -53,8 +53,21 @@ RESULT, 2026-12-06, Mac (`glossary-answers.Darwin-arm64.json`), 126 calls, 2 tim
   it already gave. The retrieval gate cannot see this; it only checks the page is there.
 - `g004` timed out in the glossary arm and `g079` in both, so they are left out.
 
+HOSTED ARM, RULE AND PREDICTION WRITTEN BEFORE ITS FIRST CALL (2026-12-06):
+The live page serves `nvidia/nemotron-3-ultra-550b-a55b`, not qwen, and it declines
+far less often, so the qwen result says little about what a visitor gets. Same
+design, same pages, same prompt, same bars (fixed - broken >= 2 with broken <= 1
+reaches answers; <= 0 does not; 1 is no reading), one sitting, 124 free NVIDIA calls
+(all 100 on the before pages, the 24 changed on the glossary pages). Control: before
+delivered within 5 of 52, its correct-page run's control on these exact pages
+(`oracle.nemotron-3-ultra-550b-a55b.json`). Rows: `glossary-answers.<model>.json`.
+Prediction: 4 fixed (`g009 g020 g052 g057`: in the correct-page run this model
+answered all four with an answer page at rank 5), 0 broken (it answered `g017` and
+`g083` with their pages there), so THE GAIN REACHES ANSWERS on the hosted model.
+
     uv run python -m rag.glossary_answers            # run (resumable), then report
     uv run python -m rag.glossary_answers --report   # report from the saved rows only
+    uv run python -m rag.glossary_answers --model nvidia/nemotron-3-ultra-550b-a55b [--report]
 """
 
 from __future__ import annotations
@@ -65,17 +78,24 @@ import sys
 import time
 
 from rag import ask, faithful, score
-from rag.oracle import NoAnswer, delivered, prompt
+from rag.oracle import NoAnswer, delivered, hosted_generate, prompt
+from rag.screen import CONTROL as HOSTED_MODEL
 
 DELIVERABLES = pathlib.Path(__file__).resolve().parent.parent / "deliverables"
 BEFORE_PAGES = DELIVERABLES / "nemotron-all-phase6.json"  # pre-glossary fives, checked equal to the old baseline
 AFTER_PAGES = DELIVERABLES / "gate-baseline.json"
 CONTROL_REFERENCE = 46  # of 88 usable, both Mac sittings of the correct-page run's control
+# Each generator's control is checked against its own last sitting on these pages:
+# 46 is qwen on the Mac, 52 is the hosted model's correct-page control.
+REFERENCES = {ask.MODEL: CONTROL_REFERENCE, HOSTED_MODEL: 52}
 CONTROL_TOLERANCE = 5
 ARMS = ("before", "glossary")
 
 
-def rows_path(machine: str | None = None) -> pathlib.Path:
+def rows_path(machine: str | None = None, model: str | None = None) -> pathlib.Path:
+    """Local rows are named by machine; hosted rows by model (the Mac only sends them)."""
+    if model and model != ask.MODEL:
+        return DELIVERABLES / f"glossary-answers.{model.split('/')[-1]}.json"
     return DELIVERABLES / f"glossary-answers.{machine or faithful.machine()}.json"
 
 
@@ -124,7 +144,8 @@ def run(planned: list[dict], chunks: dict, *, generate=ask.generate, done=None, 
     return rows
 
 
-def report(planned: list[dict], rows: dict, out=print) -> dict:
+def report(planned: list[dict], rows: dict, out=print, model: str = ask.MODEL) -> dict:
+    control_reference = REFERENCES[model]
     complete = all(p["id"] in rows["before"] and p["id"] in rows["glossary"] for p in planned)
     failed = sorted({i for arm in rows.values() for i, r in arm.items() if r["failed"]})
     ans = [p for p in planned if p["answerable"] and p["id"] not in failed]
@@ -153,7 +174,7 @@ def report(planned: list[dict], rows: dict, out=print) -> dict:
         and not rows["glossary"].get(p["id"], {}).get("refused", True)
     ]
     p_value = score.mcnemar_exact(len(fixed), len(broken))
-    out(f"GLOSSARY ANSWERS, {ask.MODEL}, shipped prompt{'' if complete else '  -- INCOMPLETE'}")
+    out(f"GLOSSARY ANSWERS, {model}, shipped prompt{'' if complete else '  -- INCOMPLETE'}")
     out(f"  items: {len(planned)}; five pages changed by the glossary: {sum(p['changed'] for p in planned)}")
     out(f"  failed calls, item left out of both arms: {len(failed)} ({' '.join(failed) or '-'})")
     out(f"  end to end = answer page in the prompt AND answered, over {len(ans)} usable answerable items:")
@@ -166,9 +187,9 @@ def report(planned: list[dict], rows: dict, out=print) -> dict:
     out(f"    fixed:  {' '.join(fixed) or '-'}")
     out(f"    broken: {' '.join(broken) or '-'}")
     out(f"  unanswerable item newly answered with the glossary: {' '.join(new_fabrications) or 'none'}")
-    drift = abs(b_del - CONTROL_REFERENCE)
+    drift = abs(b_del - control_reference)
     out(
-        f"  control check: {b_del} vs the reference {CONTROL_REFERENCE} "
+        f"  control check: {b_del} vs the reference {control_reference} "
         f"-> {'within' if drift <= CONTROL_TOLERANCE else 'OUTSIDE'} {CONTROL_TOLERANCE}"
     )
     gain = len(fixed) - len(broken)
@@ -202,17 +223,26 @@ def main() -> None:
     before = {r["id"]: r["hits"] for r in json.loads(BEFORE_PAGES.read_text())["rows"]}
     after = {r["id"]: r["hits"] for r in json.loads(AFTER_PAGES.read_text())["rows"]}
     planned = plan(items, before, after)
-    path = rows_path()
+    model = argv[argv.index("--model") + 1] if "--model" in argv else ask.MODEL
+    if model not in REFERENCES:
+        sys.exit(f"no control reference for {model}; add one before its first run")
+    path = rows_path(model=model)
     rows = json.loads(path.read_text())["rows"] if path.exists() else None
     if "--report" not in argv:
+        generate = ask.generate
+        if model != ask.MODEL:
+            key = faithful.env_key(faithful.NVIDIA_KEY_VAR)
+            if not key:
+                sys.exit(f"no {faithful.NVIDIA_KEY_VAR} in the environment or .env; nothing called")
+            generate = hosted_generate(model, key)
 
         def save(r):
-            path.write_text(json.dumps({"model": ask.MODEL, "machine": faithful.machine(), "rows": r}, indent=1))
+            path.write_text(json.dumps({"model": model, "machine": faithful.machine(), "rows": r}, indent=1))
 
-        rows = run(planned, chunks, done=rows, save=save, log=lambda *a: print(*a, flush=True))
+        rows = run(planned, chunks, generate=generate, done=rows, save=save, log=lambda *a: print(*a, flush=True))
     if rows is None:
         sys.exit(f"no saved rows at {path}")
-    report(planned, rows)
+    report(planned, rows, model=model)
 
 
 if __name__ == "__main__":
