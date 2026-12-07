@@ -65,6 +65,18 @@ Prediction: 4 fixed (`g009 g020 g052 g057`: in the correct-page run this model
 answered all four with an answer page at rank 5), 0 broken (it answered `g017` and
 `g083` with their pages there), so THE GAIN REACHES ANSWERS on the hosted model.
 
+HOSTED RESULT, 2026-12-06 (`glossary-answers.nemotron-3-ultra-550b-a55b.json`), 124 calls,
+none failed:
+- Before 51/91, with the glossary 55/91. Over the 23 usable changed items: 4 fixed
+  (`g009 g020 g052 g057`), 0 broken, p = 0.125. Under the pre-written rule: THE GAIN
+  REACHES ANSWERS (not proven: 4 with none lost has a one-in-eight chance under no effect).
+- Control 51 against the reference 52: within tolerance. `g010` declined in both arms.
+- The prediction was right on every item. All four fixed answers cite a source; `g057`
+  is a hedged answer (no deprecation warning documented, then the error the page shows).
+  Correctness was not checked by running them.
+- So the two broken items in the local run are a property of qwen, not of the pages:
+  this model answered `g017` and `g083` on both fives.
+
     uv run python -m rag.glossary_answers            # run (resumable), then report
     uv run python -m rag.glossary_answers --report   # report from the saved rows only
     uv run python -m rag.glossary_answers --model nvidia/nemotron-3-ultra-550b-a55b [--report]
