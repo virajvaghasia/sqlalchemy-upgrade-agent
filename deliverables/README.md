@@ -41,6 +41,17 @@ run belongs to; the key is in [`rag/__init__.py`](../rag/__init__.py).
 | `verdicts.json` | The verdicts on the 19 probe answers. `FAILURES.md` renders from it. | edited by hand, applied with `tools.apply_verdicts` |
 | `framing-phase6.<machine>.json`, `framing-judge-phase6.Darwin-arm64.json` | The same prompt in two conversation shapes, and the judge's verdicts on the Mac run. | `rag.framing` |
 
+## Search or generation: the correct-page run, and checks before an answer is shown
+
+| file | what it is | produced by |
+|---|---|---|
+| `oracle.Darwin-arm64.json` | The local model on every answerable question twice in one sitting: with the five pages search returned, and with the verified answer page swapped into place 5 where search missed it. Questions where search found the page were asked once. | `rag.oracle` |
+| `oracle.Darwin-arm64.repeat.json` | The same run repeated on the same Mac a day later, into its own file. Same reading; no question changed delivered status, and 90 of 91 answers came back word for word. | `rag.oracle --repeat` |
+| `oracle.nemotron-3-ultra-550b-a55b.json` | The same two arms with the model the demo page serves. Named by model, not machine: the answers are generated remotely. | `rag.oracle --model nvidia/nemotron-3-ultra-550b-a55b` |
+| `glossary-answers.Darwin-arm64.json` | The local model on all 100 questions with the five pages search returned before the symptom glossary and the five it returns now, one sitting. Questions whose five did not change were asked once. | `rag.glossary_answers` |
+| `glossary-answers.nemotron-3-ultra-550b-a55b.json` | The same comparison with the hosted model the live page serves: all 100 on the old five, the 24 changed on the new five, one sitting. | `rag.glossary_answers --model nvidia/nemotron-3-ultra-550b-a55b` |
+| `RELEASE-CHECK-REVIEW.md` | The 38 warnings two pre-release checks raised on the served model's 72 answered questions (an answer citing a 1.4 page; a code call none of its pages mention), each ruled REAL or FALSE ALARM with a reason. Ruled by Claude at the maintainer's request and checked with `tools/check_release_review.py` on 2.0.51 and 1.4.52; the sheet says so. Neither check reached its bar, so neither is on the page. | `rag.judge --release-checks --sheet`, then filled in; tallied by `rag.judge --release-tally` |
+
 ## Agent
 
 | file | what it is | produced by |

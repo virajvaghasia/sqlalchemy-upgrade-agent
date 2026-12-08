@@ -16,7 +16,8 @@ the order the work was done in, and this is the key to it:
     Phase 2   a hand-verified golden set (golden.py) and its scorer
               (4 score.py)
     Phase 3   retrieval improvements, each measured against Phase 2's
-              baseline: dedup.py, bm25.py + hybrid.py, rerank.py
+              baseline: dedup.py, bm25.py + hybrid.py, rerank.py,
+              and later glossary.py
     Phase 4   grading the answer rather than the search: judge.py,
               faithful.py, compare_prompts.py
               5 the judge's agreement with a human (faithful.py --agreement)
@@ -48,6 +49,8 @@ Build the index and answer a question:
     dedup.py       collapse the 1.4 and 2.0 copies of the same passage
     bm25.py        keyword search, the channel dense retrieval lacks
     hybrid.py      rank fusion over the dense and keyword channels
+    glossary.py    error text and symptoms -> the docs' words for the cause,
+                   appended to the keyword query only (58 -> 62 of 91)
     rerank.py      cross-encoder promotion into the fifth seat. Not a full
                    re-sort: re-sorting the top 20 broke ten questions
     textnorm.py    REJECTED. Stripping Sphinx roles before embedding cost six

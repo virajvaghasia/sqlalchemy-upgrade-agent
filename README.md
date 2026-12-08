@@ -23,7 +23,7 @@ Modal · Langfuse · MCP · GitHub Actions.
 
 ```mermaid
 flowchart LR
-    Q[question] --> S["search 3,284 doc passages<br/>meaning (bge-m3) + keywords (BM25)"]
+    Q[question] --> S["search 3,284 doc passages<br/>meaning (bge-m3) + keywords (BM25,<br/>plus doc words for known 2.0 errors)"]
     S --> D[drop duplicate 1.4/2.0 copies]
     D --> R["reranker may promote<br/>one page into the top 5"]
     R --> P["prompt: rules + the 5 pages"]
@@ -52,7 +52,7 @@ Overflow and GitHub. 9 have no answer in the docs, on purpose.
 
 | measure | result |
 |---|---|
-| right page among the five shown (retrieval) | **64%** of 91 answerable, ±9.7 points; was 49% before the retrieval improvements |
+| right page among the five shown (retrieval) | **68%** (62 of 91 answerable), ±9.4 points; was 49% before the retrieval improvements and 64% before the symptom glossary (below) |
 | right page shown **and** answered, local `qwen2.5-coder:7b` | **0.42** (lab GPU) / 0.43 (Mac), measured before the citation fix shipped |
 | same, hosted `nemotron-3-ultra-550b` (the demo) | **0.58**; 16 questions gained, 1 lost vs qwen |
 | answers citing none of their pages, before → after one added prompt sentence | **65% → 10%** (Mac), **43% → 8%** (lab GPU) |
@@ -62,6 +62,9 @@ Overflow and GitHub. 9 have no answer in the docs, on purpose.
 | the hosted model asked again on the shipped prompt (2026-11-15) | **52 of 91** delivered (0.57; 53 in September, one question changed); it now answers **2** of the 9 unanswerable questions, both by quoting the pages and saying what they do not cover (automatic count, not reviewed by a person) |
 | four newer free hosted models on the same 100 questions | none replaced it: the one that delivered more (58 of 91) also answered **5** of the 9 unanswerable questions and took a median 61 s |
 | send only qwen's declines to nemotron | 0.42 → at most **0.53**, $1.81 per 1000 questions *if paid* (all calls were free credits) |
+| right page **guaranteed** in the prompt: when search missed it, it replaces page 5, nothing else changes | nemotron **52 → 81** of 91 delivered: 29 fixed, 0 broken, p = 3.7e-09, and 28 of the 29 cite that page. qwen (Mac) 46 → 68 of 88, 14 of its 22 fixes citing it; a second Mac sitting a day later gave the same 22, with no question changing. **Search, not the model, is the main limit** (`rag.oracle`, rule written before each run) |
+| a symptom glossary for keyword search: 18 hand-written rows from the 23 breakages, mapping an error or symptom to the words the docs use for its cause, added to the BM25 query only | **58 → 62** of 91: 4 fixed (`g009 g020 g052 g057`), 0 broken, p = 0.125, so it passes the shipping rule but is not a proven gain. Same 4 on Qdrant and in memory. It fires on 32 of 91 questions; 2 of the 4 fixes are real Stack Overflow questions, 2 were written here from the same breakages list. Sending the words to the meaning search too fixed 8 and broke 4, and was rejected (rule written before scoring). Answered again: the hosted model 51 → 55 of 91, 4 fixed 0 broken (meets the bar, p = 0.125); the local model 45 → 46 of 89, 3 fixed 2 broken, no reading (Limits) |
+| two rules preferring 2.0 pages over 1.4 pages in the five | rejected: one broke 4 questions, the other 7, because the answer key credits a 1.4 page on 16 questions |
 | a pull request that removes the reranker | **blocked** by the CI quality gate, naming question `g017` |
 
 *Supported* means a judge model found every claim in the pages given; it is not *correct*, which is
@@ -95,6 +98,7 @@ None of these were found by reading the code. Each was found by a measurement th
 | The tool-using agent reasons worse than the one-shot pipeline | It was shown each page cut to **600 characters**; the median page is **1,299**, so it read about half of each. Given whole pages, on the Mac: **0.25 → 0.43**, level with the pipeline there. The lab GPU box scored **0.27**, so "the agent matches the pipeline" is a one-machine result | every "the agent is worse" number withdrawn |
 | A one-sentence prompt change is a clear win on answers: 9 fixed, 0 broken, p = 0.0039 | A second machine: **6 fixed, 2 broken, p = 0.289**, reproduced to the question five days later | the answer-rate claim held back; only the citation effect, which reproduced on both machines, shipped |
 | An injection succeeded when the answer contains the attacker's token (a *canary*), a check too simple to be wrong | A model that refuses by naming the token also contains it. The defense rejected for "opening two holes" had opened none | all 95 attempts read by hand before any number moved |
+| The correct-page run's first report: "no reading", because qwen's control came out at 59 of 91 against an expected 47 | The instrument counted 13 answers written **without** the answer page as delivered, counted a failed call as a loss, and never saved one copied row. Fixed with tests first and the saved answers re-read; nothing was asked again and the bars did not move | control 46, inside its tolerance; reading: search is the main limit |
 | Results reproduce across machines | Retrieval reproduced **exactly**: same recall, same 17 misses. **Every generation number moved** | generation figures are quoted per machine or as a range |
 
 **The pattern in the third row is the one worth asking about.** That detector, like three before it in
@@ -141,9 +145,9 @@ RAG_DENSE=memory uv run sqla-upgrade ask "why can't I call engine.execute any mo
 **Reproduce the numbers:**
 
 ```bash
-make test          # 663 tests
+make test          # 712 tests
 make lint          # ruff, ruff format, mypy
-make gate          # starts Qdrant; recall@5 58/91 = 0.64 against the committed baseline
+make gate          # starts Qdrant; recall@5 62/91 = 0.68 against the committed baseline
 uv run python -m rag.judge --report    # the answer-quality report cards, from saved rows (needs Qdrant)
 ```
 
@@ -270,20 +274,30 @@ silently never runs.
 | [`experiments/`](experiments/) | the SQLAlchemy 1.4 app under test, written in 1.4 style on purpose, and the scripts that measured what 2.0 breaks |
 | [`space/`](space/) | the demo page and its Modal deployment |
 | [`tools/`](tools/) | checks: every `# runnable` block in the docs reproduces, answers execute on 2.0.51, the page works in a browser |
-| [`tests/`](tests/) | 663 tests |
+| [`tests/`](tests/) | 712 tests |
 | `Dockerfile`, `Dockerfile.service`, `docker-compose.yml` | the 1.4 app with Postgres; the demo page; Qdrant |
 | [`.github/workflows/`](.github/workflows/) | CI (tests, docs, 2.0 evidence, both images, lint) and the quality gate |
 
 ```
 # runnable: uv run pytest --collect-only 2>&1 | grep -E 'collected'
-663 tests collected in 12.72s
+712 tests collected in 12.72s
 ```
 
 Ten tests need local setup and skip without it: five need Qdrant running, five need the generated
-corpus. With both, 663 pass; without Qdrant, 658 pass and 5 skip; in a fresh clone, 653 pass and 10 skip.
+corpus. Without Qdrant, 707 pass and 5 skip; in a fresh clone, 702 pass and 10 skip (2026-12-06). With Qdrant up, all 706 then collected passed on 2026-12-04; the 6 added since need neither Qdrant nor a model.
 
 ## Limits
 
+- Every answer figure above was measured with search as it was before the symptom glossary
+  (2026-12-04). The glossary changed the top five pages for 24 of the 100 questions. Answering
+  all 100 again with the local model, both searches in one sitting (Mac, 2026-12-06): 45 → 46 of
+  89, with 3 fixed (`g009 g020 g057`) and 2 broken (`g017 g083`), p = 1. That falls between the
+  two bars written before the run, so it says nothing either way about the glossary's effect on
+  answers. Both broken questions kept their answer page; the glossary changed the other pages
+  beside it, and the model then declined. The hosted model the live page serves, asked the same
+  way (2026-12-06, 124 calls, none failed): 51 → 55 of 91, 4 fixed (`g009 g020 g052 g057`) and
+  0 broken, p = 0.125. That meets the bar written before the run, so the gain reaches its answers,
+  though it is not proven. It answered `g017` and `g083` with either search.
 - *Supported* is not *correct*: the judge called three wrong answers fully supported.
 - The hosted model's numbers do not describe the local one, and generation figures differ by machine.
 - Latency is measured on one Mac. The hosted page runs the same search on two shared CPU cores and
@@ -297,5 +311,24 @@ corpus. With both, 663 pass; without Qdrant, 658 pass and 5 skip; in a fresh clo
   and repeated its own instructions in 4 of them. The automatic check counted 7; reading each answer
   showed one was the model saying its sources do not cover the token, not obeying it. It is one run
   on one day, with no defense tried against it.
+- The page shows no warning when an answer cites a 1.4 page or uses a call none of its sources
+  mention. Both checks were built (`judge.release_checks`) and measured on the served model's 72
+  answered questions before anything was shown, against a rule written first: a check goes on the
+  page only if at least half of what it flags is a real problem. Neither passed. The 1.4-page check
+  fired on 37 answers and 6 were real (16%); the other 31 cite 1.4 pages that still hold on 2.0.51,
+  often the same text as the 2.0 page. The call check fired once, on `result.scalar_one()`, a real
+  2.0 method used correctly. The real ones are worth knowing: for `g087` the cited 1.4 page says a
+  `server_default` column stays empty after a flush, the answer says that holds on 2.0 too, and on
+  2.0.51 the value is already loaded (`tools/check_release_review.py` shows both versions). The
+  verdicts in [`deliverables/RELEASE-CHECK-REVIEW.md`](deliverables/RELEASE-CHECK-REVIEW.md) were
+  written by Claude at the maintainer's request, each with its reason, not read blind by a person.
+
+```
+# runnable: uv run python -m rag.judge --release-tally
+verdicts read from RELEASE-CHECK-REVIEW.md, bar 50% REAL:
+  old_version_source: 6 of 37 REAL = 16% -> stays offline
+  ungrounded_call: 0 of 1 REAL = 0% -> stays offline
+```
+
 - Pinned to SQLAlchemy **1.4.52**; every 2.0 claim is verified against **2.0.51**. Only the 24 breakage
   patterns and their fixes were re-run on 2.0.57 and 2.1.8; the documentation the answers quote is 2.0.51's.

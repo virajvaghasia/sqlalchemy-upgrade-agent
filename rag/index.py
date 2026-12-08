@@ -270,6 +270,7 @@ def retrieve(
     dedupe: bool = True,
     hybrid: bool = True,
     rerank: bool = True,
+    glossary: bool = True,
 ):
     """Top-`limit` hits. Shared by --search, rag.ask, and rag.score.
 
@@ -277,6 +278,9 @@ def retrieve(
       - `hybrid=True` — dense (Qdrant) + BM25 fused with dense-heavy RRF
       - `dedupe=True` — collapse cross-version twins, prefer 2.0.51
       - `rerank=True` — seat-5 CE promotion on the hybrid list
+      - `glossary=True` — the BM25 query gets the doc words for any known 2.0
+        break the question describes (`rag/glossary.py`); the embedded query and
+        the reranker still see the question as typed
 
     Pass `hybrid=False` / `dedupe=False` / `rerank=False` only to re-measure.
     """
@@ -310,7 +314,10 @@ def retrieve(
         else:
             dense_points = dense_points[:channel]
 
-        sparse_hits = bm25_mod.get_index().search(query, limit=channel, version=version)
+        from rag import glossary as glossary_mod
+
+        sparse_query = glossary_mod.expand(query) if glossary else query
+        sparse_hits = bm25_mod.get_index().search(sparse_query, limit=channel, version=version)
         dense_ids = [p.payload["chunk_id"] for p in dense_points]
         sparse_ids = [h.chunk_id for h in sparse_hits]
         fuse_n = fetch_limit if (version or not dedupe) else dedup_mod.overfetch_limit(fetch_limit)

@@ -792,3 +792,150 @@ def test_a_failed_judge_row_does_not_count_toward_completeness(capsys):
     )
     out = capsys.readouterr().out
     assert "INCOMPLETE" in out and "1 of 2" in out
+
+
+# --- checks run before an answer is shown -------------------------------------
+#
+# Two failures the offline instruments already measure, turned into warnings the
+# page can show: a code call that no source mentions, and an answer to a 2.0
+# question resting on a page from the 1.4 docs.
+
+
+def _src(n, version="2.0.51", text="docs text"):
+    return {"n": n, "version": version, "path": "orm/x.rst", "heading": "H", "text": text}
+
+
+def test_a_cited_page_from_the_1_4_docs_is_flagged():
+    a = "Use `Session.get()` as shown in [2]."
+    w = judge.release_checks(a, [_src(1), _src(2, "1.4.52", "Session.get")], "q")
+    assert [x["kind"] for x in w] == ["old_version_source"]
+    assert w[0]["sources"] == [2]
+
+
+def test_an_uncited_page_from_the_1_4_docs_is_not_flagged():
+    """The prompt holds five pages and some are 1.4. A page the answer never cites
+    is not something the reader is asked to rely on."""
+    a = "Use `Session.get()` [1]."
+    assert judge.release_checks(a, [_src(1, text="Session.get"), _src(2, "1.4.52")], "q") == []
+
+
+def test_a_grouped_citation_cites_every_page_in_it():
+    """The hosted model writes `[1, 4]`. Reading only `[n]` would miss the 1.4 page."""
+    a = "Both pages agree [1, 4]."
+    w = judge.release_checks(a, [_src(1), _src(2), _src(3), _src(4, "1.4.52")], "q")
+    assert [x["sources"] for x in w] == [[4]]
+
+
+def test_a_call_in_no_source_is_flagged_and_names_the_call():
+    a = "See [1]:\n\n```python\nop.create_view('v', 'SELECT 1')\n```\n"
+    w = judge.release_checks(a, [_src(1, text="nothing relevant")], "q")
+    assert [x["kind"] for x in w] == ["ungrounded_call"]
+    assert "op.create_view" in w[0]["detail"]
+
+
+def test_a_call_the_question_pasted_is_not_flagged():
+    a = "```python\nmy_helper.run_it()\n```"
+    assert judge.release_checks(a, [_src(1)], "my_helper.run_it() fails") == []
+
+
+def test_a_refusal_carries_no_warnings():
+    """A decline asks the reader to rely on nothing, so it has nothing to warn about,
+    even when it names a 1.4 page while explaining what is missing."""
+    a = "The sources do not answer this. [2] is about 1.4."
+    assert judge.release_checks(a, [_src(1), _src(2, "1.4.52")], "q") == []
+
+
+def test_a_citation_to_a_page_that_does_not_exist_is_not_a_version_warning():
+    a = "As [7] says."
+    assert judge.release_checks(a, [_src(1, "1.4.52")], "q") == []
+
+
+def _chunks():
+    return {
+        "c1": {"sqlalchemy_version": "2.0.51", "source_path": "a.rst", "heading_path": ["A"], "text": "Session.get"},
+        "c2": {"sqlalchemy_version": "1.4.52", "source_path": "b.rst", "heading_path": ["B", "C"], "text": "old page"},
+    }
+
+
+def test_release_rows_skips_refusals_and_empty_replies_and_keeps_page_order():
+    rows = [
+        {"id": "g1", "hits": ["c1", "c2"], "answer": "Use it [2].", "refused": False, "empty": False},
+        {
+            "id": "g2",
+            "hits": ["c1", "c2"],
+            "answer": "The sources do not answer this.",
+            "refused": True,
+            "empty": False,
+        },
+        {"id": "g3", "hits": ["c1", "c2"], "answer": "", "refused": False, "empty": True},
+    ]
+    checked = judge.release_rows(rows, {"g1": "q1"}, _chunks())
+    assert [c["id"] for c in checked] == ["g1"]
+    assert [s["n"] for s in checked[0]["sources"]] == [1, 2]
+    assert checked[0]["warnings"][0]["sources"] == [2]
+
+
+def test_the_release_sheet_carries_the_cited_page_and_leaves_every_verdict_blank(tmp_path):
+    """Whether a warning is real is a person's reading. The tool writes the sheet,
+    shows the page and the answer, and fills in nothing."""
+    rows = [{"id": "g1", "hits": ["c1", "c2"], "answer": "Use it [2].", "refused": False, "empty": False}]
+    checked = judge.release_rows(rows, {"g1": "q1"}, _chunks())
+    out = tmp_path / "sheet.md"
+    assert judge.release_sheet(checked, out, "test rows") == 1
+    sheet = out.read_text()
+    assert "old page" in sheet and "Use it [2]." in sheet
+    verdicts = [ln for ln in sheet.splitlines() if ln.startswith("Verdict:")]
+    assert verdicts == ["Verdict: "]
+    assert "REAL" not in sheet.split("Verdict:")[1]
+
+
+def _sheet(*entries):
+    """A filled release sheet: (id, kind, verdict line) per warning."""
+    out = ["# Release-check review", ""]
+    for i, kind, verdict in entries:
+        out += [f"## {i} · {kind}", "", "**Question:** q", "", f"Verdict: {verdict}", ""]
+    return "\n".join(out)
+
+
+def test_the_tally_reads_each_check_against_the_pre_written_bar(tmp_path):
+    p = tmp_path / "s.md"
+    p.write_text(
+        _sheet(
+            ("g1", "old_version_source", "REAL. fails on 2.0"),
+            ("g2", "old_version_source", "FALSE ALARM. same text in 2.0"),
+            ("g3", "old_version_source", "FALSE ALARM"),
+            ("g4", "ungrounded_call", "REAL"),
+            ("g5", "ungrounded_call", "FALSE ALARM"),
+        )
+    )
+    t = judge.release_tally(p)
+    assert t["old_version_source"] == {"real": 1, "ruled": 3, "blank": 0, "ships": False}
+    # exactly half is the bar, and the bar is "at least half"
+    assert t["ungrounded_call"] == {"real": 1, "ruled": 2, "blank": 0, "ships": True}
+
+
+def test_the_tally_never_ships_a_check_with_a_blank_verdict(tmp_path):
+    p = tmp_path / "s.md"
+    p.write_text(_sheet(("g1", "ungrounded_call", "REAL"), ("g2", "ungrounded_call", "")))
+    t = judge.release_tally(p)["ungrounded_call"]
+    assert t["blank"] == 1 and not t["ships"]
+
+
+def test_the_tally_does_not_read_false_alarm_as_real(tmp_path):
+    """'FALSE ALARM' contains no 'REAL', but a reason after it might: only the word
+    that opens the verdict counts."""
+    p = tmp_path / "s.md"
+    p.write_text(_sheet(("g1", "old_version_source", "FALSE ALARM. the REAL problem is elsewhere")))
+    assert judge.release_tally(p)["old_version_source"]["real"] == 0
+
+
+def test_regenerating_the_sheet_refuses_to_overwrite_verdicts(tmp_path):
+    rows = [{"id": "g1", "hits": ["c1", "c2"], "answer": "Use it [2].", "refused": False, "empty": False}]
+    checked = judge.release_rows(rows, {"g1": "q1"}, _chunks())
+    out = tmp_path / "sheet.md"
+    out.write_text(_sheet(("g1", "old_version_source", "REAL")))
+    import pytest
+
+    with pytest.raises(SystemExit):
+        judge.release_sheet(checked, out, "test rows")
+    assert "Verdict: REAL" in out.read_text()
