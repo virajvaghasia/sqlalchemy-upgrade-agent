@@ -229,7 +229,7 @@ def delivered(row: dict | None, page_in_prompt: bool = True) -> bool:
     it reads: nothing tells the reader which of those answers to trust. The first run
     left out `page_in_prompt` and counted them, which put the control at 59 against a
     reference of 47 measured this way."""
-    return bool(row) and page_in_prompt and not row["failed"] and not row["refused"]
+    return row is not None and bool(row) and page_in_prompt and not row["failed"] and not row["refused"]
 
 
 def flips(planned: list[dict], one: dict, two: dict) -> dict:

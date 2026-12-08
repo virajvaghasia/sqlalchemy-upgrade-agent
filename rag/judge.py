@@ -204,7 +204,7 @@ def release_checks(answer: str, sources: list[dict], question: str = "") -> list
 
     if ask.refused(answer):
         return []
-    out = []
+    out: list[dict] = []
     calls = ungrounded_calls(answer, [s["text"] for s in sources], question)
     if calls:
         out.append(
