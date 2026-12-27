@@ -9,6 +9,11 @@
 SQLAlchemy documentation, with every claim linked to the page it came from, or a plain "the pages
 I found do not answer this".**
 
+![A short demo: a line of 1.4 code stops working, the answer comes from the SQLAlchemy docs and
+shows the page it used, and a question the docs do not cover is declined](docs/images/demo.gif)
+
+*The answer shown was recorded on 2026-09-20.*
+
 **Try it:** https://virajvaghasia--sqlalchemy-upgrade-agent.modal.run. Paste an error or a line of 1.4
 code. The first question after the page has been idle takes about a minute while it wakes up.
 
