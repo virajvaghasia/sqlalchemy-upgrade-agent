@@ -614,7 +614,7 @@ section("9. Neither tool is the inventory — what each one misses")
 
 
 def classify(build_case):
-    """Return (warning classes under WARN_20, outcome under 2.0 rules).
+    """Return (warning classes under WARN_20, outcome on plain 1.4, outcome under 2.0 rules).
 
     SQLALCHEMY_WARN_20 is normally read from the environment at import time,
     which is why sweep.py has to spawn a subprocess. The same switch is a
@@ -646,11 +646,11 @@ def classify(build_case):
 
     deprecations.SQLALCHEMY_WARN_20 = True
     try:
-        warned, _ = run()
+        warned, on_1_4 = run()
     finally:
         deprecations.SQLALCHEMY_WARN_20 = False
     _, under_20 = run(future=True)
-    return ",".join(c.replace("Warning", "") for c in warned) or "— nothing —", under_20
+    return ",".join(c.replace("Warning", "") for c in warned) or "— nothing —", on_1_4, under_20
 
 
 CASES = [
@@ -666,21 +666,23 @@ CASES = [
      lambda e, s: s.execute(select(models.Issue)).all()[0].title),
 ]
 
-print(f"  {'1.4 pattern':<32}{'WARN_20 says':<16}{'future=True says':<24}")
-print(f"  {'-' * 32}{'-' * 16}{'-' * 24}")
+print(f"  {'1.4 pattern':<32}{'WARN_20 says':<16}{'plain 1.4':<16}{'future=True says'}")
+print(f"  {'-' * 32}{'-' * 16}{'-' * 16}{'-' * 19}")
 for label, case in CASES:
-    warned, under_20 = classify(case)
-    print(f"  {label:<32}{warned:<16}{under_20:<24}")
+    warned, on_1_4, under_20 = classify(case)
+    print(f"  {label:<32}{warned:<16}{on_1_4:<16}{under_20}")
 
 print()
-print("  Read the table as three groups, because they need different tools:")
+print("  Read the table as four groups, because they need different treatment:")
 print()
 print("    rows 1     both agree — warned AND rejected at the engine.")
 print("    rows 2-3   WARNED, but future=True runs them happily. They are")
 print("               construction-time removals, not engine rules, so the")
 print("               flag has no opinion. Real 2.0 rejects them.")
-print("    rows 4-6   NO warning at all, and they fail. The sweep cannot see")
-print("               them; only running the code finds them.")
+print("    row 4      NO warning at all, works on plain 1.4, fails under 2.0 rules.")
+print("               The sweep cannot see it; only running the code finds it.")
+print("    rows 5-6   fail on plain 1.4 too. 2.0 did not break them, so they do")
+print("               not belong on an upgrade list, however real the mistake is.")
 print()
 print("  So: the sweep is not the inventory, and future=True is not the")
 print("  verdict on the whole inventory. A breakage list built from either")
@@ -688,7 +690,7 @@ print("  one alone is short, and short in a way you cannot detect from")
 print("  inside that tool.")
 print()
 print("  This is why Phase 0 asks for breakages 'personally caused, hit and")
-print("  fixed' rather than swept: the last group only exists once the code")
+print("  fixed' rather than swept: row 4's group only exists once the code")
 print("  actually runs on 2.0.")
 
 session.close()

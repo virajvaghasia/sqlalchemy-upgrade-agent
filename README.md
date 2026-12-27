@@ -63,7 +63,7 @@ Overflow and GitHub. 9 have no answer in the docs, on purpose.
 | four newer free hosted models on the same 100 questions | none replaced it: the one that delivered more (58 of 91) also answered **5** of the 9 unanswerable questions and took a median 61 s |
 | send only qwen's declines to nemotron | 0.42 → at most **0.53**, $1.81 per 1000 questions *if paid* (all calls were free credits) |
 | right page **guaranteed** in the prompt: when search missed it, it replaces page 5, nothing else changes | nemotron **52 → 81** of 91 delivered: 29 fixed, 0 broken, p = 3.7e-09, and 28 of the 29 cite that page. qwen (Mac) 46 → 68 of 88, 14 of its 22 fixes citing it; a second Mac sitting a day later gave the same 22, with no question changing. **Search, not the model, is the main limit** (`rag.oracle`, rule written before each run) |
-| a symptom glossary for keyword search: 18 hand-written rows from the 23 breakages, mapping an error or symptom to the words the docs use for its cause, added to the BM25 query only | **58 → 62** of 91: 4 fixed (`g009 g020 g052 g057`), 0 broken, p = 0.125, so it passes the shipping rule but is not a proven gain. Same 4 on Qdrant and in memory. It fires on 32 of 91 questions; 2 of the 4 fixes are real Stack Overflow questions, 2 were written here from the same breakages list. Sending the words to the meaning search too fixed 8 and broke 4, and was rejected (rule written before scoring). Answered again: the hosted model 51 → 55 of 91, 4 fixed 0 broken (meets the bar, p = 0.125); the local model 45 → 46 of 89, 3 fixed 2 broken, no reading (Limits) |
+| a symptom glossary for keyword search: 18 hand-written rows from the breakage list, mapping an error or symptom to the words the docs use for its cause, added to the BM25 query only | **58 → 62** of 91: 4 fixed (`g009 g020 g052 g057`), 0 broken, p = 0.125, so it passes the shipping rule but is not a proven gain. Same 4 on Qdrant and in memory. It fires on 32 of 91 questions; 2 of the 4 fixes are real Stack Overflow questions, 2 were written here from the same breakages list. Sending the words to the meaning search too fixed 8 and broke 4, and was rejected (rule written before scoring). Answered again: the hosted model 51 → 55 of 91, 4 fixed 0 broken (meets the bar, p = 0.125); the local model 45 → 46 of 89, 3 fixed 2 broken, no reading (Limits) |
 | two rules preferring 2.0 pages over 1.4 pages in the five | rejected: one broke 4 questions, the other 7, because the answer key credits a 1.4 page on 16 questions |
 | a pull request that removes the reranker | **blocked** by the CI quality gate, naming question `g017` |
 
@@ -145,7 +145,7 @@ RAG_DENSE=memory uv run sqla-upgrade ask "why can't I call engine.execute any mo
 **Reproduce the numbers:**
 
 ```bash
-make test          # 712 tests
+make test          # 720 tests
 make lint          # ruff, ruff format, mypy
 make gate          # starts Qdrant; recall@5 62/91 = 0.68 against the committed baseline
 uv run python -m rag.judge --report    # the answer-quality report cards, from saved rows (needs Qdrant)
@@ -187,8 +187,9 @@ two questions asked.
 
 ## What breaks in 2.0, measured
 
-The index on the demo page comes from [`deliverables/BREAKAGES.md`](deliverables/BREAKAGES.md): 23 changes,
-each with the 1.4 call and the exception SQLAlchemy 2.0.51 actually raised. A test fails if the page's
+The index on the demo page comes from [`deliverables/BREAKAGES.md`](deliverables/BREAKAGES.md): 24 tested
+breakages, not a complete list. Each has the 1.4 call and what SQLAlchemy 2.0.51 did with it: 19 raise an
+exception, 5 change the result and raise nothing. A test fails if the page's
 copy ever differs from the file.
 
 ![The page as it opens: the What breaks in 2.0 index runs down the left as a sidebar, each entry
@@ -203,7 +204,7 @@ with its example list](docs/images/demo-phone.png)
 
 </details>
 
-Three findings from building it:
+What building it showed:
 
 **A green 1.4 test suite is not evidence about 2.0.** The 2.0 warnings are off by default:
 `app.py` emits 1 normally and 5 with the flag, and both warnings marking real breakages are in
@@ -226,6 +227,18 @@ called *safe* by both and still fails.
 #             python -m experiments.sqlalchemy_1_4_vs_2_0.verify_2_0 2>&1 \
 #             | grep 'patterns FAIL'
   22 of 24 patterns FAIL on 2.0.51
+```
+
+**"Fails on 2.0" is not the same as "broken by 2.0".** Three of those 22 fail on 1.4.52 as well. An
+earlier version of the list counted them, because the 1.4 check kept the warnings and threw away
+whether the code ran. The other 19, plus 5 changes that raise nothing, make the 24 breakages. This
+check covers four of the five; the fifth is measured by counting rows in the same run.
+
+```
+# runnable: uv run --no-project --with 'sqlalchemy==2.0.51' \
+#             python -m experiments.sqlalchemy_1_4_vs_2_0.verify_2_0 2>&1 \
+#             | grep 'patterns CHANGED'
+  4 of 4 silent patterns CHANGED on 2.0.51
 ```
 
 **The list still holds on the newest SQLAlchemy.** 2.1 was released after this was measured. The
@@ -274,17 +287,17 @@ silently never runs.
 | [`experiments/`](experiments/) | the SQLAlchemy 1.4 app under test, written in 1.4 style on purpose, and the scripts that measured what 2.0 breaks |
 | [`space/`](space/) | the demo page and its Modal deployment |
 | [`tools/`](tools/) | checks: every `# runnable` block in the docs reproduces, answers execute on 2.0.51, the page works in a browser |
-| [`tests/`](tests/) | 712 tests |
+| [`tests/`](tests/) | 720 tests |
 | `Dockerfile`, `Dockerfile.service`, `docker-compose.yml` | the 1.4 app with Postgres; the demo page; Qdrant |
 | [`.github/workflows/`](.github/workflows/) | CI (tests, docs, 2.0 evidence, both images, lint) and the quality gate |
 
 ```
 # runnable: uv run pytest --collect-only 2>&1 | grep -E 'collected'
-712 tests collected in 12.72s
+720 tests collected in 12.72s
 ```
 
 Ten tests need local setup and skip without it: five need Qdrant running, five need the generated
-corpus. Without Qdrant, 707 pass and 5 skip; in a fresh clone, 702 pass and 10 skip (2026-12-06). With Qdrant up, all 706 then collected passed on 2026-12-04; the 6 added since need neither Qdrant nor a model.
+corpus. Without Qdrant, 715 pass and 5 skip; in a fresh clone, 710 pass and 10 skip (2026-12-26). With Qdrant up, all 706 then collected passed on 2026-12-04; the 14 added since need neither Qdrant nor a model.
 
 ## Limits
 
@@ -330,5 +343,5 @@ verdicts read from RELEASE-CHECK-REVIEW.md, bar 50% REAL:
   ungrounded_call: 0 of 1 REAL = 0% -> stays offline
 ```
 
-- Pinned to SQLAlchemy **1.4.52**; every 2.0 claim is verified against **2.0.51**. Only the 24 breakage
+- Pinned to SQLAlchemy **1.4.52**; every 2.0 claim is verified against **2.0.51**. Only the breakage
   patterns and their fixes were re-run on 2.0.57 and 2.1.8; the documentation the answers quote is 2.0.51's.

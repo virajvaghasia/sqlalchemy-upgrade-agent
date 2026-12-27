@@ -14,7 +14,7 @@ FAILURES.md does not have — the verified answer.
 
 WHERE THE VERIFIED ANSWER COMES FROM
 
-`deliverables/BREAKAGES.md`, the Phase 0 deliverable: 23 breakages measured
+`deliverables/BREAKAGES.md`, the Phase 0 deliverable: entries measured
 against real 2.0.51, each with a fix marked `fix OK` by `verify_2_0.py`. That
 is the same file `rag/probe.py` drew the questions from (BREAKAGES.md is kept out of
 the corpus, so asking about it is a fair test rather than a lookup).

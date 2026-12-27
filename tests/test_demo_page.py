@@ -69,9 +69,10 @@ def test_the_page_states_the_number_of_sources_the_prompt_gets():
 
 
 def parse_breakages() -> list[dict]:
-    """The 23 entries of deliverables/BREAKAGES.md, reduced to what the page shows: number,
-    group, the 1.4 call, the exception 2.0.51 raised (None for the silent #23) and its message.
-    The page's "What breaks in 2.0" index is generated from this and must stay equal to it."""
+    """The breakages in deliverables/BREAKAGES.md, reduced to what the page shows: number,
+    group, the 1.4 call, the exception 2.0.51 raised (None for the silent ones) and its message.
+    The page's "What breaks in 2.0" index is generated from this and must stay equal to it. Entries under "Not caused by 2.0" are
+    left out: they fail on 1.4 too."""
     lines = (ROOT / "deliverables" / "BREAKAGES.md").read_text(encoding="utf-8").splitlines()
     out, group = [], None
     for i, ln in enumerate(lines):
@@ -79,8 +80,10 @@ def parse_breakages() -> list[dict]:
         if m:
             group = (m.group(1), re.sub(r"^#\d+ ", "", m.group(2)))
             continue
+        if ln.startswith("## "):
+            group = None  # a section that is not a group of breakages
         m = re.match(r"### (\d+)\. (.+)$", ln)
-        if not m:
+        if not m or not group:
             continue
         j = next(k for k in range(i, len(lines)) if lines[k].startswith("**2.0 error**"))
         cls = re.search(r"`([^`]+)`", lines[j])
@@ -90,8 +93,8 @@ def parse_breakages() -> list[dict]:
             if b.startswith("```"):
                 break
             block.append(b.strip())
-        # an error message wrapped over several lines is one message; the silent #23 shows
-        # its measurement instead, and the line that matters is the row that never arrived
+        # an error message wrapped over several lines is one message; a silent one shows
+        # its measurement instead, and its last line is the one that matters
         msg = " ".join(block) if cls else block[-1]
         out.append(
             {

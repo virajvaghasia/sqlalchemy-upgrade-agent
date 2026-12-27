@@ -3,14 +3,25 @@
 The Phase 0 Part A deliverable, and the seed of the Phase 2 golden dataset. Part of
 [`sqlalchemy-upgrade-agent`](../README.md).
 
-Measured on 2.0.51, against `models.py` in this repo. Each entry is 1.4 code
-that ran clean on 1.4.52 and fails on 2.0.
+Measured on 2.0.51, against `models.py` in this repo. Each breakage is code
+that works on 1.4.52 and fails, or gives a different result, on 2.0.
+
+**24 breakages, and not a complete list.** 19 raise an error (#1–22, without the three below) and
+5 are silent (#23–27): no error, a different result. They were chosen because ordinary application
+code hits them; the official
+[migration guide](https://docs.sqlalchemy.org/en/20/changelog/migration_20.html) covers more, and
+your own tests still have to run on 2.0.
+
+**Corrected 2026-12-26.** This file used to list 23. #11, #16 and #19 turned out to fail on 1.4.52
+as well, because the first check kept only the 1.4 warnings and not whether the code ran. They are
+real mistakes to know about, so they moved to the [last section](#not-caused-by-20) with their old
+numbers. #24–27 were added the same day.
 
 **Status: every fix shown was executed on 2.0 and runs.**
 
 | field | where it comes from |
 |---|---|
-| 1.4 code | `patterns.py` |
+| 1.4 code | `patterns.py` — run on 1.4.52 by `candidates.py` |
 | 2.0 error | this run, on 2.0.51 |
 | Fix | `patterns.py` — **executed on 2.0 here**, so it provably runs |
 | Docs | 1.4's own deprecation text, verbatim |
@@ -39,7 +50,7 @@ Choosing between them is a judgement.
 
 ## How to read an entry
 
-Eight groups (A–H). One idea per group. Each entry: measured **1.4 code**, the **2.0 error**
+Eight groups (A–H), then the three that 2.0 did not cause. One idea per group. Each entry: measured **1.4 code**, the **2.0 error**
 (or silence), a **fix that runs on 2.0.51**, then **What 1.4 did / What 2.0 does / Fix** so
 this file is still readable when you come back cold.
 
@@ -314,7 +325,6 @@ The **Tier** line below is measured on **1.4 only** (`candidates.py`). The **2.0
 is measured on **real 2.0**. Easy to miss if you only run `SQLALCHEMY_WARN_20`.
 
 
-
 **Tier** — `SQLALCHEMY_WARN_20` says **—**; `future=True` says **NotImplementedError**  
 _SILENT to the sweep_ (measured on 1.4 by `candidates.py`)
 
@@ -341,7 +351,6 @@ inspect(engine).has_table("issues")
 **Identical move to #5** ("does this table exist?" instead of "list all tables").
 Same split: 1.4 silent → `future=True` `NotImplementedError` → real 2.0 `AttributeError`.
 WARN_20 alone will not find this.
-
 
 
 **Tier** — `SQLALCHEMY_WARN_20` says **—**; `future=True` says **NotImplementedError**  
@@ -531,59 +540,9 @@ _sweep only - flag misses it_ (measured on 1.4 by `candidates.py`)
 
 ---
 
-## Group D — Query leftovers (#11–13)
+## Group D — Query leftovers (#12–13)
 
 `Query` still exists in 2.0, but string filters and magic kwargs are gone.
-
-### 11. Query.filter(raw string)
-
-```python
-# 1.4 — worked
-query(Issue).filter("status='open'")
-```
-
-**2.0 error** — `ArgumentError`
-
-```
-Textual SQL expression "status='open'" should be explicitly declared as
-text("status='open'")
-```
-
-**Fix** — _draft, verified to run on 2.0.51: `fix OK`_
-
-```python
-# 2.0
-query(Issue).filter(Issue.status == "open")
-# or, if it really must be SQL:  .filter(text("status='open'"))
-```
-
-**What 1.4 did:** string dumped into WHERE. **What 2.0 prefers:** a Python expression
-(typo-checked). Escape hatch: still raw SQL, but marked with `text()`.
-
-```python
-query(Issue).filter(Issue.status == "open")  # preferred — typo-checked
-query(Issue).filter(text("status='open'"))  # still raw SQL, but marked
-```
-
-**Also defensible is real:** if the WHERE is assembled elsewhere or uses dialect SQL,
-`text()` is correct. If you just mean "status is open," use the column. That is the
-judgement this entry wants you to pick.
-
-**Tier:** SILENT to WARN_20; `future=True` already `ArgumentError`.
-
-
-**Also defensible** — _each verified to run on 2.0.51. Pick deliberately; this is the judgement, not the typing._
-
-```python
-query(Issue).filter(text("status='open'"))
-```
-
-when the SQL genuinely has to stay SQL — a dialect feature, or a WHERE clause assembled elsewhere. You keep raw SQL, and text() makes it greppable. You lose the checking the column expression gives you.  
-_(runs OK)_
-
-
-**Tier** — `SQLALCHEMY_WARN_20` says **—**; `future=True` says **ArgumentError**  
-_SILENT to the sweep_ (measured on 1.4 by `candidates.py`)
 
 ### 12. Query.from_self()
 
@@ -778,61 +737,12 @@ _sweep only - flag misses it_ (measured on 1.4 by `candidates.py`)
 
 ---
 
-## Group F — Rows / Result (#16–19)
+## Group F — Rows / Result (#17–18)
 
-`session.execute(select(...))` returns a **Result of Rows**, not ORM objects. Extra steps
-unwrap (`.scalars()`) or dedupe (`.unique()`). These two methods are not substitutes —
-they act on different axes.
+A row is a named tuple in 2.0 and no longer behaves like a dictionary. The dictionary view moved
+to `row._mapping`. #25 is the same change without an error.
 
-### 16. Row attr access, no .scalars()
-
-```python
-# 1.4 — worked
-session.execute(select(Issue)).all()[0].title
-```
-
-**2.0 error** — `AttributeError`
-
-```
-title
-```
-
-**Fix** — _draft, verified to run on 2.0.51: `fix OK`_
-
-```python
-# 2.0
-session.execute(select(Issue)).scalars().all()[0].title
-```
-
-**Forgot `.scalars()`.** `execute()` returns Rows, not Issues.
-
-```
-select(Issue) → execute → [ Row(Issue,), Row(Issue,), ... ]
-                              ↑
-                         a 1-tuple wrapper, not an Issue
-
-row.title        → AttributeError   (Row has no .title)
-row[0].title     → OK               (unwrap by index)
-.scalars() → [Issue, Issue, ...]
-issue.title      → OK
-```
-
-**Trap:** `.scalars()` on `select(Issue.id, Issue.title)` keeps **only column 0**, drops
-`title`, often silently. Rule: `.scalars()` when you selected **one** thing.
-
-
-**Also defensible** — _each verified to run on 2.0.51. Pick deliberately; this is the judgement, not the typing._
-
-```python
-session.execute(select(Issue)).all()[0][0].title
-```
-
-when you selected several columns and still want the Row — index into it instead of projecting. .scalars() would throw the other columns away, silently.  
-_(runs OK)_
-
-
-**Tier** — `SQLALCHEMY_WARN_20` says **—**; `future=True` says **AttributeError**  
-_SILENT to the sweep_ (measured on 1.4 by `candidates.py`)
+(Forgetting `.scalars()` or `.unique()` is not in this group: see #16 and #19 at the end.)
 
 ### 17. row['colname'] mapping access
 
@@ -931,64 +841,6 @@ _(runs OK)_
 
 **Tier** — `SQLALCHEMY_WARN_20` says **RemovedIn20**; `future=True` says **ok**  
 _sweep only - flag misses it_ (measured on 1.4 by `candidates.py`)
-
-### 19. joinedload(coll), no .unique()
-
-```python
-# 1.4 — worked
-execute(select(Issue).options(joinedload(Issue.comments))).all()
-```
-
-**2.0 error** — `InvalidRequestError`
-
-```
-The unique() method must be invoked on this Result, as it contains results that include
-joined eager loads against collections
-```
-
-**Fix** — _draft, verified to run on 2.0.51: `fix OK`_
-
-```python
-# 2.0
-session.execute(stmt).unique().scalars().all()
-```
-
-**`joinedload` on a collection without `.unique()`.** A JOIN multiplies SQL rows
-(one issue × N comments). 1.4 `Query` silently collapsed them; 2.0 `select()` refuses
-until `.unique()`.
-
-```
-JOIN issues ⨯ comments → extra SQL rows
-Issue1+c1, Issue1+c2, Issue2+c3, ...   (more SQL rows than Issues)
-
-1.4 Query: silently collapse to unique Issues
-2.0 select(): InvalidRequestError until .unique()
-```
-
-```python
-session.execute(stmt).all()  # raises
-session.execute(stmt).scalars().all()  # still raises — .unique() is on Result
-session.execute(stmt).unique().scalars().all()  # OK
-
-# often better: no JOIN multiplication
-select(Issue).options(selectinload(Issue.comments))
-```
-
-`.unique()` dedupes **entities by PK** (JOIN copies). Don't blindly unique a column-only
-select — that dedupes by **value** and can delete real rows.
-
-**Also defensible** — _each verified to run on 2.0.51. Pick deliberately; this is the judgement, not the typing._
-
-```python
-session.execute(select(Issue).options(selectinload(Issue.comments))).scalars().all()
-```
-
-the better answer in most cases: selectinload does not JOIN, so it never multiplies rows, so .unique() is not needed at all. Prefer this unless you specifically want one round trip.  
-_(runs OK)_
-
-
-**Tier** — `SQLALCHEMY_WARN_20` says **—**; `future=True` says **InvalidRequestError**  
-_SILENT to the sweep_ (measured on 1.4 by `candidates.py`)
 
 ---
 
@@ -1142,7 +994,12 @@ _sweep only - flag misses it_ (measured on 1.4 by `candidates.py`)
 
 ---
 
-## Group H — #23 cascade_backrefs (silent)
+## Group H — Silent changes (#23–27)
+
+No exception, so nothing points at the line. Each one was measured by comparing what the same
+code returns, or writes, on both versions. 1.4 warns about #23, #24 and #25 under
+`SQLALCHEMY_WARN_20=1`. It says nothing about #26 and #27, and `future=True` still gives the old
+answer for both: only a run on real 2.0 shows them.
 
 ### 23. cascade_backrefs — object attached by the many-to-one side
 
@@ -1221,3 +1078,301 @@ already know, because it changes runtime behaviour to find them.
 
 **Tier** — `RemovedIn20Warning`, but only in modules that WRITE data; `app.py`'s
 sweep misses it entirely. See `sweep.py`.
+
+### 24. conn.execute(insert) without a commit
+
+```python
+# 1.4 — worked
+with engine.connect() as conn:
+    conn.execute(insert(Project).values(name="new"))
+```
+
+**2.0 error** — _none. The write is lost._
+
+```
+rows in projects, starting from 1: 2 on 1.4.52, 1 on 2.0.51
+```
+
+**Fix** — _verified to run on 2.0.51: 2 rows_
+
+```python
+# 2.0
+with engine.begin() as conn:  # commits when the block ends
+    conn.execute(insert(Project).values(name="new"))
+```
+
+**What 1.4 did:** saw an INSERT, UPDATE or DELETE sent straight through a connection and
+committed it for you. **What 2.0 does:** opens a transaction and waits. Nobody commits, the
+connection closes, and the write is rolled back.
+
+```
+1.4   INSERT → COMMIT (automatic)       → row is there
+2.0   INSERT → connection closes → ROLLBACK → row is gone, no error
+```
+
+Raw SQL in `text("INSERT ...")` behaves the same way. `Session` code is not affected: it always
+needed `session.commit()`.
+
+**Also works:** `conn.commit()` at the end of the block, but that method exists only on 2.0 (or on
+1.4 with `future=True`). `engine.begin()` works on both, so it can be changed before the upgrade.
+
+**Tier** — `SQLALCHEMY_WARN_20` says **RemovedIn20**; `future=True` gives `1`, the 2.0 answer.
+
+### 25. 'column' in row
+
+```python
+# 1.4 — worked
+row = conn.execute(select(Issue.id, Issue.title)).first()
+"title" in row
+```
+
+**2.0 error** — _none. The answer flips._
+
+```
+"title" in row: True on 1.4.52, False on 2.0.51
+```
+
+**Fix** — _verified to run on 2.0.51: True_
+
+```python
+# 2.0
+"title" in row._mapping
+```
+
+**What 1.4 did:** treated the row like a dictionary, so `in` looked at the column names.
+**What 2.0 does:** a row is a tuple, so `in` looks at the values. #17 and #18 are the same change,
+but they raise. This one makes an `if` take the other branch:
+
+```python
+if "title" in row:  # False on 2.0, so this never runs
+    send(row.title)
+```
+
+Rows from `session.execute()` were already tuples on 1.4. Rows from `conn.execute()` were not.
+
+**Tier** — `SQLALCHEMY_WARN_20` says **RemovedIn20**; `future=True` gives `False`, the 2.0 answer.
+
+### 26. Integer column / integer
+
+```python
+# 1.4 — worked
+session.execute(select(Issue.id / 2)).scalar()  # the first id is 1
+```
+
+**2.0 error** — _none. The number changes._
+
+```
+1 / 2: 0 on 1.4.52, Decimal('0.5000000000') on 2.0.51
+```
+
+**Fix** — _verified to run on 2.0.51: 0_
+
+```python
+# 2.0
+session.execute(select(Issue.id // 2)).scalar()
+```
+
+**What 1.4 did:** sent `/` to the database as it was, and SQLite and PostgreSQL divide two
+integers as integers. **What 2.0 does:** adds a cast so that `/` is true division, as in Python,
+and `//` gives the whole number.
+
+Page counts, "half of" quantities and bucket numbers are where this shows up. `//` does not exist
+on 1.4, so this line changes with the upgrade and not before it.
+
+**Tier** — `SQLALCHEMY_WARN_20` says **—**; `future=True` still gives `0`. Only real 2.0 shows it.
+
+### 27. str(engine.url)
+
+```python
+# 1.4 — worked
+str(engine.url)
+```
+
+**2.0 error** — _none. The text changes._
+
+```
+str(url): postgresql://app:secret@db/issues on 1.4.52, postgresql://app:***@db/issues on 2.0.51
+```
+
+**Fix** — _verified to run on 2.0.51: the password is there_
+
+```python
+# 2.0
+engine.url.render_as_string(hide_password=False)
+```
+
+**What 1.4 did:** put the real password in the text. **What 2.0 does:** writes `***`. That is
+better for a log line. It is a problem when the text is handed to a second engine, to Alembic or to
+a subprocess, which then tries to log in with the password `***`.
+
+If the second place accepts a URL object, pass `engine.url` itself and skip the text.
+
+**Tier** — `SQLALCHEMY_WARN_20` says **—**; `future=True` still shows the password. Only real 2.0
+shows it.
+
+---
+
+## Not caused by 2.0
+
+These three fail on 1.4.52 with the same error, so upgrading does not break them. They are here
+because people meet them during an upgrade: #16 and #19 appear when `session.query()` is rewritten
+as `select()`, and #11 is an old habit that 1.4 already rejects. Each fix also runs on 1.4.52.
+
+### 11. Query.filter(raw string)
+
+```python
+# fails on 1.4.52 too
+query(Issue).filter("status='open'")
+```
+
+**2.0 error** — `ArgumentError`
+
+```
+Textual SQL expression "status='open'" should be explicitly declared as
+text("status='open'")
+```
+
+**Fix** — _draft, verified to run on 2.0.51: `fix OK`_
+
+```python
+# 2.0
+query(Issue).filter(Issue.status == "open")
+# or, if it really must be SQL:  .filter(text("status='open'"))
+```
+
+**What 1.4 did:** the same `ArgumentError`. Raw strings in `filter()` stopped working before
+1.4. **What both versions want:** a Python expression (typo-checked). Escape hatch: still raw
+SQL, but marked with `text()`.
+
+```python
+query(Issue).filter(Issue.status == "open")  # preferred — typo-checked
+query(Issue).filter(text("status='open'"))  # still raw SQL, but marked
+```
+
+**Also defensible is real:** if the WHERE is assembled elsewhere or uses dialect SQL,
+`text()` is correct. If you just mean "status is open," use the column. That is the
+judgement this entry wants you to pick.
+
+**Tier:** SILENT to WARN_20; `future=True` already `ArgumentError`.
+
+
+**Also defensible** — _each verified to run on 2.0.51. Pick deliberately; this is the judgement, not the typing._
+
+```python
+query(Issue).filter(text("status='open'"))
+```
+
+when the SQL genuinely has to stay SQL — a dialect feature, or a WHERE clause assembled elsewhere. You keep raw SQL, and text() makes it greppable. You lose the checking the column expression gives you.  
+_(runs OK)_
+
+
+**Tier** — `SQLALCHEMY_WARN_20` says **—**; `future=True` says **ArgumentError**  
+_SILENT to the sweep_ (measured on 1.4 by `candidates.py`)
+
+### 16. Row attr access, no .scalars()
+
+```python
+# fails on 1.4.52 too
+session.execute(select(Issue)).all()[0].title
+```
+
+**2.0 error** — `AttributeError`
+
+```
+title
+```
+
+**Fix** — _draft, verified to run on 2.0.51: `fix OK`_
+
+```python
+# 2.0
+session.execute(select(Issue)).scalars().all()[0].title
+```
+
+**Forgot `.scalars()`.** `execute()` returns Rows, not Issues.
+
+```
+select(Issue) → execute → [ Row(Issue,), Row(Issue,), ... ]
+                              ↑
+                         a 1-tuple wrapper, not an Issue
+
+row.title        → AttributeError   (Row has no .title)
+row[0].title     → OK               (unwrap by index)
+.scalars() → [Issue, Issue, ...]
+issue.title      → OK
+```
+
+**Trap:** `.scalars()` on `select(Issue.id, Issue.title)` keeps **only column 0**, drops
+`title`, often silently. Rule: `.scalars()` when you selected **one** thing.
+
+
+**Also defensible** — _each verified to run on 2.0.51. Pick deliberately; this is the judgement, not the typing._
+
+```python
+session.execute(select(Issue)).all()[0][0].title
+```
+
+when you selected several columns and still want the Row — index into it instead of projecting. .scalars() would throw the other columns away, silently.  
+_(runs OK)_
+
+
+**Tier** — `SQLALCHEMY_WARN_20` says **—**; `future=True` says **AttributeError**  
+_SILENT to the sweep_ (measured on 1.4 by `candidates.py`)
+
+### 19. joinedload(coll), no .unique()
+
+```python
+# fails on 1.4.52 too
+execute(select(Issue).options(joinedload(Issue.comments))).all()
+```
+
+**2.0 error** — `InvalidRequestError`
+
+```
+The unique() method must be invoked on this Result, as it contains results that include
+joined eager loads against collections
+```
+
+**Fix** — _draft, verified to run on 2.0.51: `fix OK`_
+
+```python
+# 2.0
+session.execute(stmt).unique().scalars().all()
+```
+
+**`joinedload` on a collection without `.unique()`.** A JOIN multiplies SQL rows
+(one issue × N comments). `session.query()` silently collapses them, on both versions;
+`select()` refuses until `.unique()`, on both versions.
+
+```
+JOIN issues ⨯ comments → extra SQL rows
+Issue1+c1, Issue1+c2, Issue2+c3, ...   (more SQL rows than Issues)
+
+session.query(): silently collapses to unique Issues
+select():        InvalidRequestError until .unique()
+```
+
+```python
+session.execute(stmt).all()  # raises
+session.execute(stmt).scalars().all()  # still raises — .unique() is on Result
+session.execute(stmt).unique().scalars().all()  # OK
+
+# often better: no JOIN multiplication
+select(Issue).options(selectinload(Issue.comments))
+```
+
+`.unique()` dedupes **entities by PK** (JOIN copies). Don't blindly unique a column-only
+select — that dedupes by **value** and can delete real rows.
+
+**Also defensible** — _each verified to run on 2.0.51. Pick deliberately; this is the judgement, not the typing._
+
+```python
+session.execute(select(Issue).options(selectinload(Issue.comments))).scalars().all()
+```
+
+the better answer in most cases: selectinload does not JOIN, so it never multiplies rows, so .unique() is not needed at all. Prefer this unless you specifically want one round trip.  
+_(runs OK)_
+
+
+**Tier** — `SQLALCHEMY_WARN_20` says **—**; `future=True` says **InvalidRequestError**  
+_SILENT to the sweep_ (measured on 1.4 by `candidates.py`)

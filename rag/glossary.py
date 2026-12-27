@@ -7,9 +7,9 @@ A developer types the symptom; the docs are written in the words of the cause.
     question:  "cascade_backrefs feels broken, object on many-to-one side never gets inserted"
     the page:  "...the backref cascade ... save-update cascade ... session.add()..."
 
-Keyword search (BM25) can only match words that are in both. So the 23 entries in
-deliverables/BREAKAGES.md become 18 rows here (entries that share a cause share a
-row), each one a pattern for what
+Keyword search (BM25) can only match words that are in both. So the entries in
+deliverables/BREAKAGES.md became 18 rows here (the 23 it had when this was written;
+entries that share a cause share a row), each one a pattern for what
 the developer sees (the 2.0 error text, the 1.4 call, the symptom) and the words
 the docs use for the cause. When a question matches, those words are appended to
 the BM25 query.
