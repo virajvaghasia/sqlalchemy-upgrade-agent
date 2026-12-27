@@ -37,7 +37,7 @@ cannot answer. They are **where to look**, not verdicts.
 
 WHERE THE QUESTIONS COME FROM
 
-`deliverables/BREAKAGES.md` — 23 breakages measured against real 2.0.51 and
+`deliverables/BREAKAGES.md` — entries measured against real 2.0.51 and
 verified by hand. Two properties make it the right source:
 
   - **The answers are already known and already checked**, which is what

@@ -84,6 +84,75 @@ TIERS = json.loads(_TIERS_PATH.read_text()) if _TIERS_PATH.exists() else {}
 HAND_APPENDED_WITH_ALTERNATIVES = 1
 
 
+def fails_on_1_4_too(label):
+    """True when candidates.py saw this pattern raise on plain 1.4: 2.0 did not break it."""
+    return TIERS.get(label, {}).get("plain_1_4", "ok") != "ok"
+
+
+def print_entry(n, label, source, outcome, detail):
+    """One generated entry: the 1.4 code, what 2.0 raised, the fix, and what 1.4 says about it."""
+    print()
+    print(f"### {n}. {label}")
+    print()
+    print("```python")
+    print("# fails on 1.4.52 too" if fails_on_1_4_too(label) else "# 1.4 — worked")
+    print(source)
+    print("```")
+    print()
+    print(f"**2.0 error** — `{outcome}`")
+    print()
+    print("```")
+    for line in textwrap.wrap(detail, width=88):
+        print(line)
+    print("```")
+    print()
+    fix = patterns.FIXES.get(label)
+    if fix:
+        code, why, _ = fix
+        print(f"**Fix** — _draft, verified to run on {sa.__version__}: "
+              f"`{fix_results.get(label, '?')}`_")
+        print()
+        print("```python")
+        print("# 2.0")
+        print(code)
+        print("```")
+        print()
+        print(why)
+    else:
+        print("**Fix:** _TODO._")
+    print()
+    alts = patterns.ALTERNATIVES.get(label, [])
+    if alts:
+        print()
+        print("**Also defensible** — _each verified to run on "
+              f"{sa.__version__}. Pick deliberately; this is the judgement, not the typing._")
+        for i, (acode, awhen, _fn) in enumerate(alts):
+            print()
+            print("```python")
+            print(acode)
+            print("```")
+            print()
+            print(f"{awhen}  \n_({alt_results.get((label, i), '?')})_")
+    print()
+    # Docs: what 1.4 itself says, verbatim, when it says anything.
+    guidance = (TIERS.get(label) or {}).get("guidance") or []
+    if guidance:
+        print("**Docs**")
+        print()
+        print("- what 1.4 itself says, verbatim:")
+        for g in guidance[:1]:
+            for line in textwrap.wrap(g, width=84):
+                print(f"  > {line}")
+    print()
+    tier = TIERS.get(label)
+    if tier:
+        print(f"**Tier** — `SQLALCHEMY_WARN_20` says **{tier['warns']}**; "
+              f"`future=True` says **{tier['future']}**  \n"
+              f"_{tier['verdict']}_ (measured on 1.4 by `candidates.py`)")
+    else:
+        print("**Tier:** _run `candidates.py` on 1.4 first, then regenerate._")
+
+
 def emit_stubs(failures):
     """Print a deliverables/BREAKAGES.md skeleton with the two halves we actually measured.
 
@@ -99,8 +168,8 @@ def emit_stubs(failures):
     print("The Phase 0 Part A deliverable, and the seed of the Phase 2 golden dataset. Part of")
     print("[`sqlalchemy-upgrade-agent`](../README.md).")
     print()
-    print(f"Measured on {sa.__version__}, against `models.py` in this repo. Each entry is 1.4 "
-          "code\nthat ran clean on 1.4.52 and fails on 2.0.")
+    print(f"Measured on {sa.__version__}, against `models.py` in this repo. Each breakage is "
+          "code\nthat works on 1.4.52 and fails, or gives a different result, on 2.0.")
     print()
     print("**Status: every fix shown was executed on 2.0 and runs.**")
     print()
@@ -133,82 +202,28 @@ def emit_stubs(failures):
     print(">")
     print("> Re-run that after any change to `models.py` or `patterns.py`: if a measured")
     print("> error message moved, the diff shows it and you edit that entry by hand.")
+    # Numbers are positions in the battery and never move, so an entry keeps its number
+    # when it turns out not to be 2.0's doing and goes to the last section.
+    numbered = [(n, *failure) for n, failure in enumerate(failures, 1)]
     group_now = None
-    for n, (group, label, source, outcome, detail) in enumerate(failures, 1):
+    for n, group, label, source, outcome, detail in numbered:
+        if fails_on_1_4_too(label):
+            continue
         if group != group_now:
             group_now = group
             print()
             print("---")
             print()
             print(f"## {group[0].upper() + group[1:]}")
-        print()
-        print(f"### {n}. {label}")
-        print()
-        print("```python")
-        print(f"# 1.4 — worked")
-        print(source)
-        print("```")
-        print()
-        print(f"**2.0 error** — `{outcome}`")
-        print()
-        print("```")
-        for line in textwrap.wrap(detail, width=88):
-            print(line)
-        print("```")
-        print()
-        fix = patterns.FIXES.get(label)
-        if fix:
-            code, why, _ = fix
-            print(f"**Fix** — _draft, verified to run on {sa.__version__}: "
-                  f"`{fix_results.get(label, '?')}`_")
-            print()
-            print("```python")
-            print("# 2.0")
-            print(code)
-            print("```")
-            print()
-            print(why)
-        else:
-            print("**Fix:** _TODO._")
-        print()
-        alts = patterns.ALTERNATIVES.get(label, [])
-        if alts:
-            print()
-            print("**Also defensible** — _each verified to run on "
-                  f"{sa.__version__}. Pick deliberately; this is the judgement, not the typing._")
-            for i, (acode, awhen, _fn) in enumerate(alts):
-                print()
-                print("```python")
-                print(acode)
-                print("```")
-                print()
-                print(f"{awhen}  \n_({alt_results.get((label, i), '?')})_")
-        print()
-        # Docs: what 1.4 itself says, verbatim, when it says anything.
-        guidance = (TIERS.get(label) or {}).get("guidance") or []
-        if guidance:
-            print("**Docs**")
-            print()
-            print("- what 1.4 itself says, verbatim:")
-            for g in guidance[:1]:
-                for line in textwrap.wrap(g, width=84):
-                    print(f"  > {line}")
-        print()
-        tier = TIERS.get(label)
-        if tier:
-            print(f"**Tier** — `SQLALCHEMY_WARN_20` says **{tier['warns']}**; "
-                  f"`future=True` says **{tier['future']}**  \n"
-                  f"_{tier['verdict']}_ (measured on 1.4 by `candidates.py`)")
-        else:
-            print("**Tier:** _run `candidates.py` on 1.4 first, then regenerate._")
+        print_entry(n, label, source, outcome, detail)
 
-    # The battery above only catches exceptions, so the one breakage that
-    # raises nothing would silently miss the skeleton too. Appended by hand,
-    # with the instrument named, because it is the most valuable entry here.
+    # The battery above only catches exceptions, so the breakages that
+    # raise nothing would silently miss the skeleton too. This one is appended by
+    # hand, with the instrument named; the others come from patterns.SILENT.
     print()
     print("---")
     print()
-    print("## The one that raises nothing")
+    print("## Silent changes")
     print()
     print(f"### {len(failures) + 1}. cascade_backrefs — object attached by the many-to-one side")
     print()
@@ -272,6 +287,48 @@ def emit_stubs(failures):
     print("**Tier** — `RemovedIn20Warning`, but only in modules that WRITE data; `app.py`'s")
     print("sweep misses it entirely. See `sweep.py`.")
 
+    for n, (label, source, _call, before, after, shown, fix, why, _fix_call) in enumerate(
+            patterns.SILENT, len(failures) + 2):
+        print()
+        print(f"### {n}. {label}")
+        print()
+        print("```python")
+        print("# 1.4 — worked")
+        print(source)
+        print("```")
+        print()
+        print("**2.0 error** — _none. The result changes._")
+        print()
+        print("```")
+        print(f"{shown}: {before} on 1.4.52, {after} on {sa.__version__}")
+        print("```")
+        print()
+        print(f"**Fix** — _verified to run on {sa.__version__}: "
+              f"gives {patterns.run_silent(_fix_call)}_")
+        print()
+        print("```python")
+        print("# 2.0")
+        print(fix)
+        print("```")
+        print()
+        print(why)
+        print()
+        tier = TIERS.get(label)
+        if tier:
+            print(f"**Tier** — `SQLALCHEMY_WARN_20` says **{tier['warns']}**; "
+                  f"`future=True` gives `{tier['future']}`  \n"
+                  f"_{tier['verdict']}_ (measured on 1.4 by `candidates.py`)")
+        else:
+            print("**Tier:** _run `candidates.py` on 1.4 first, then regenerate._")
+
+    print()
+    print("---")
+    print()
+    print("## Not caused by 2.0")
+    for n, _group, label, source, outcome, detail in numbered:
+        if fails_on_1_4_too(label):
+            print_entry(n, label, source, outcome, detail)
+
 
 broke, survived, failures = 0, 0, []
 fix_results = {}
@@ -281,7 +338,9 @@ if not STUBS:
     print(f"REAL SQLAlchemy {sa.__version__} — what actually happens")
     print("=" * 84)
     print()
-    print("  Each pattern is 1.4 code that ran fine on 1.4.52. Below is 2.0's answer.")
+    print("  Each pattern is 1.4-style code. Below is 2.0's answer. Whether it ever worked on")
+    print("  1.4.52 is candidates.py's question: some of these fail there too, so 2.0 did not")
+    print("  break them.")
     print()
 
 for group, label, source, case in patterns.all_cases():
@@ -400,8 +459,20 @@ print(f"  rows in issues: {len(landed)}   titles: {landed}")
 print()
 if "attached by assignment" not in landed:
     print("  CONFIRMED on real 2.0: the row is gone and nothing was raised.")
-    print("  This is the only entry in the battery that a try/except harness —")
-    print("  or a passing test suite — cannot see.")
+    print("  A try/except harness, or a passing test suite, cannot see this.")
 else:
     print("  NOT reproduced here. Worth investigating before trusting this entry.")
 session.close()
+
+print()
+print("  The others return a value, so compare it with what 1.4.52 returned:")
+print()
+changed = 0
+for label, _source, call, before, expected, _shown, _fix, _why, fix_call in patterns.SILENT:
+    got = patterns.run_silent(call)
+    changed += got != before
+    note = "" if got == expected else f"   !! BREAKAGES.md says {expected}"
+    print(f"  {label:<38}{before} -> {got}{note}")
+    print(f"  {'':<38}fixed: {patterns.run_silent(fix_call)}")
+print()
+print(f"  {changed} of {len(patterns.SILENT)} silent patterns CHANGED on {sa.__version__}")

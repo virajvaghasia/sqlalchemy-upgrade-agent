@@ -319,3 +319,73 @@ ALTERNATIVES = {
              select(Issue).options(sa.orm.selectinload(Issue.comments))).scalars().all()),
     ],
 }
+
+
+# ---------------------------------------------------------------------------
+# Changes that raise nothing: same code, no exception, a different result.
+# ---------------------------------------------------------------------------
+# GROUPS is judged by "did it raise?", which cannot see these. Each one returns a
+# value instead. `on_1_4` and `on_2_0` are the repr of that value; a test checks the
+# first by running it on 1.4, and verify_2_0.py checks the second on 2.0.
+def _projects_after_core_insert(engine, connect):
+    with connect() as conn:
+        conn.execute(sa.insert(models.Project).values(name="new"))
+    with engine.connect() as conn:
+        return conn.scalar(select(sa.func.count()).select_from(models.Project))
+
+
+def _first_row(engine):
+    with engine.connect() as conn:
+        return conn.execute(select(Issue.id, Issue.title)).first()
+
+
+_URL = sa.engine.make_url("postgresql://app:secret@db/issues")
+
+# (label, 1.4 source, call, on_1_4, on_2_0, what is shown, fix source, why, fix call)
+SILENT = [
+    ("conn.execute(insert) without a commit",
+     'with engine.connect() as conn:\n    conn.execute(insert(Project).values(name="new"))',
+     lambda e, s: _projects_after_core_insert(e, e.connect), "2", "1",
+     "rows in projects, starting from 1",
+     'with engine.begin() as conn:  # commits when the block ends\n'
+     '    conn.execute(insert(Project).values(name="new"))',
+     "1.4 committed a Core INSERT, UPDATE or DELETE by itself. 2.0 never does: without a "
+     "commit the write is rolled back when the connection closes. engine.begin() works on "
+     "both versions; conn.commit() exists only on 2.0 (or 1.4 with future=True).",
+     lambda e, s: _projects_after_core_insert(e, e.begin)),
+    ("'column' in row",
+     'row = conn.execute(select(Issue.id, Issue.title)).first()\n"title" in row',
+     lambda e, s: "title" in _first_row(e), "True", "False",
+     '"title" in row',
+     '"title" in row._mapping',
+     "A 2.0 row is a tuple, so `in` looks through the VALUES, not the column names. An "
+     "`if` that guards on a column name quietly takes the other branch.",
+     lambda e, s: "title" in _first_row(e)._mapping),
+    ("Integer column / integer",
+     "session.execute(select(Issue.id / 2)).scalar()  # the first id is 1",
+     lambda e, s: s.execute(select(Issue.id / 2).order_by(Issue.id)).scalar(),
+     "0", "Decimal('0.5000000000')",
+     "1 / 2",
+     "session.execute(select(Issue.id // 2)).scalar()",
+     "1.4 left `/` to the database, and SQLite and PostgreSQL divide integers as integers. "
+     "2.0 makes `/` true division everywhere, as Python does, and adds `//` for the old "
+     "answer. `//` does not exist on 1.4, so this line changes with the upgrade, not before.",
+     lambda e, s: s.execute(select(Issue.id // 2).order_by(Issue.id)).scalar()),
+    ("str(engine.url)",
+     "str(engine.url)",
+     lambda e, s: str(_URL), "'postgresql://app:secret@db/issues'", "'postgresql://app:***@db/issues'",
+     "str(url)",
+     "engine.url.render_as_string(hide_password=False)",
+     "2.0 hides the password. That is right for a log line and wrong for code that hands the "
+     "string to another engine, Alembic or a subprocess: it then logs in with the password ***.",
+     lambda e, s: _URL.render_as_string(hide_password=False)),
+]
+
+
+def run_silent(call):
+    """The repr of what one SILENT call returns, on whichever version is installed."""
+    engine, session = fixture()
+    try:
+        return repr(call(engine, session))
+    finally:
+        session.close()

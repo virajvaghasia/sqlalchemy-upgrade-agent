@@ -56,13 +56,15 @@ def classify(case):
 
     deprecations.SQLALCHEMY_WARN_20 = True
     try:
-        warned, _ = run()
+        # Keep the outcome, not only the warnings: a pattern that already raises here was
+        # never working 1.4 code, so 2.0 did not break it. Discarding it let three in.
+        warned, on_1_4 = run()
     finally:
         deprecations.SQLALCHEMY_WARN_20 = False
     said = list(guidance)
     _, under_20 = run(future=True)
     guidance[:] = said
-    return ",".join(c.replace("Warning", "") for c in warned) or "—", under_20, list(guidance)
+    return ",".join(c.replace("Warning", "") for c in warned) or "—", on_1_4, under_20, list(guidance)
 
 
 print("=" * 88)
@@ -72,19 +74,22 @@ print()
 print(f"  {'1.4 pattern':<38}{'WARN_20':<14}{'future=True':<26}{'why it is a candidate'}")
 print(f"  {'-' * 38}{'-' * 14}{'-' * 26}{'-' * 22}")
 
-tally = {"both": 0, "warn-only": 0, "silent": 0, "not a breakage": 0}
+tally = {"both": 0, "warn-only": 0, "silent": 0, "not a breakage": 0,
+         "already broken": 0}
 tiers = {}
 current = None
 for group, label, _source, case in patterns.all_cases():
     if group != current:
         current = group
         print(f"\n  {group.upper()}")
-    warned, under_20, guide = classify(case)
+    warned, on_1_4, under_20, guide = classify(case)
     breaks = under_20 != "ok"
     # LegacyAPI and Moved are real migration items but not breakages: the
     # code keeps working. Only Removed-tier or an actual failure counts.
     removed = "RemovedIn20" in warned
-    if removed and breaks:
+    if on_1_4 != "ok":
+        verdict, key = "already fails on 1.4", "already broken"
+    elif removed and breaks:
         verdict, key = "both tools agree", "both"
     elif removed:
         verdict, key = "sweep only - flag misses it", "warn-only"
@@ -93,14 +98,28 @@ for group, label, _source, case in patterns.all_cases():
     else:
         verdict, key = "not a breakage (works in 2.0)", "not a breakage"
     tally[key] += 1
-    tiers[label] = {"warns": warned, "future": under_20, "verdict": verdict,
+    tiers[label] = {"warns": warned, "plain_1_4": on_1_4, "future": under_20, "verdict": verdict,
                     "guidance": guide}
     print(f"  {label:<38}{warned:<14}{under_20:<26}{verdict}")
+
+# The changes that raise nothing cannot be classified by outcome, so record the two
+# things a reader would try on 1.4: the warnings, and whether future=True already
+# gives the 2.0 answer.
+for label, _src, call, before, after, *_rest in patterns.SILENT:
+    seen = {}
+
+    def case(engine, session):
+        seen[len(seen)] = repr(call(engine, session))
+
+    warned, _plain, _future, guide = classify(case)
+    tiers[label] = {"warns": warned, "plain_1_4": seen[0], "future": seen[1], "guidance": guide,
+                    "verdict": "future=True shows it" if seen[1] != seen[0] else "only real 2.0 shows it"}
 
 total = tally["both"] + tally["warn-only"] + tally["silent"]
 print()
 print("=" * 88)
-print(f"  {total} candidates worth testing, {tally['not a breakage']} rejected as non-breakages.")
+print(f"  {total} candidates worth testing, {tally['not a breakage']} rejected as non-breakages,")
+print(f"  {tally['already broken']} rejected because they already fail on plain 1.4.")
 print("=" * 88)
 print(f"    {tally['both']:>3}  caught by BOTH the sweep and future=True")
 print(f"    {tally['warn-only']:>3}  warned by the sweep, but future=True runs them —")

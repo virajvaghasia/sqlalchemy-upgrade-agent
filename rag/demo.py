@@ -142,10 +142,9 @@ HOSTED_NOTICE = (
     f"Answers here are written by `{MODEL}`, and this project did measure that model: "
     f"0.58 end to end, with 91% of its answers judged fully supported by the pages it was given "
     f"(2026-09-13; supported is not the same as correct). The system of record is still "
-    f"`qwen2.5-coder:7b`, which scores 0.42 end to end, and that is the model the other figures on "
-    f"this page describe. Retrieval and the prompt are unchanged, so the five sources listed with this "
-    f"answer are the "
-    f"same ones every measurement used."
+    f"`qwen2.5-coder:7b`, which scores 0.42 end to end, and that is the model the answer figures on "
+    f"this page describe. The prompt and the search have both been improved since those scores, so "
+    f"they describe the earlier version."
 )
 
 
@@ -153,19 +152,18 @@ def hosted_notice(model: str | None = None) -> str:
     """The notice for whichever hosted model actually produced the answer.
 
     The first model in `MODELS` has measured figures and the notice quotes them.
-    A fallback has none, and the notice says so plainly rather than leaving the
+    A fallback has no score worth quoting, and the notice says so plainly rather than leaving the
     reader to assume the numbers above describe it.
     """
     model = model or MODEL
     if model == MODEL:
         return HOSTED_NOTICE
     return (
-        f"Answers here are written by `{model}`, and **that model has not been measured on this "
-        f"project's question set**. It answered because `{MODEL}`, which was measured (0.58 end to "
-        f"end), did not respond. The system of record is `qwen2.5-coder:7b` at 0.42 end to end, and "
-        f"that is the model the other figures on this page describe. Retrieval and the prompt are "
-        f"unchanged, so the five sources listed with this answer are the same ones every measurement "
-        f"used."
+        f"Answers here are written by `{model}`, and **this page quotes no score for that "
+        f"model**: on the project's test questions, 6 of its 100 replies came back empty. It answered "
+        f"because `{MODEL}`, which was measured (0.58 end to end), did not respond. The system of record is `qwen2.5-coder:7b` at 0.42 end to end, and "
+        f"that is the model the answer figures on this page describe. The prompt and the search have "
+        f"both been improved since those scores."
     )
 
 
@@ -600,7 +598,11 @@ def payload(result: dict, backend: str, seconds: float) -> dict:
         "status": status(result),
         "status_label": STATUS[status(result)][0],
         "error": result.get("error"),
-        "answer_md": link_citations(result["answer"], len(sources)) if result.get("answer") else "",
+        # The page shows a decline as a plain quote, not as Markdown, so it gets no links:
+        # n_sources=0 leaves every [n] as the model wrote it.
+        "answer_md": link_citations(result["answer"], 0 if status(result) == "declined" else len(sources))
+        if result.get("answer")
+        else "",
         "sources": [
             {
                 "n": s["n"],

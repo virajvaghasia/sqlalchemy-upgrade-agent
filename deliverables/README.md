@@ -11,7 +11,7 @@ run belongs to; the key is in [`rag/__init__.py`](../rag/__init__.py).
 
 | file | what it is |
 |---|---|
-| [`BREAKAGES.md`](BREAKAGES.md) | 23 things that break between SQLAlchemy 1.4.52 and 2.0.51: the 1.4 code, the error 2.0.51 actually raised, and a fix that was executed. Generated as a skeleton by `verify_2_0 --stubs`, then explained by hand. |
+| [`BREAKAGES.md`](BREAKAGES.md) | 24 tested breakages between SQLAlchemy 1.4.52 and 2.0.51 (not a complete list): the 1.4 code, the error 2.0.51 actually raised or the result that silently changed, and a fix that was executed. Three more entries fail on 1.4 too and are kept apart. Generated as a skeleton by `verify_2_0 --stubs`, then explained by hand. |
 | [`golden.json`](golden.json) | The test set: 100 questions (91 answerable, 9 with no answer in the docs), each with the passages that answer it. Half were written here, half are real questions from Stack Overflow and GitHub. Every item was verified by a person; `rag.score` refuses any that was not. |
 | [`GOLDEN-FULLBAR-AUDIT.md`](GOLDEN-FULLBAR-AUDIT.md) | A second check of every golden item: the passages exist, the source page is live, and the claim executes on real 2.0.51. Written by `tools/audit_golden_fullbar.py`. |
 | [`FAILURES.md`](FAILURES.md) | 19 questions chosen to break the first, naive pipeline, with what was retrieved and what was answered. Written by `rag.probe`; verdicts come from `verdicts.json`. |

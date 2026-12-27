@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import pathlib
 import types
 import urllib.error
 from unittest import mock
@@ -436,7 +437,10 @@ def test_a_fallback_model_is_never_described_by_the_measured_models_numbers():
     primary, fallback = demo.MODELS[0], demo.MODELS[1]
     assert demo.hosted_notice(primary) == demo.HOSTED_NOTICE
     note = demo.hosted_notice(fallback)
-    assert fallback in note and "has not been measured" in note
+    assert fallback in note and "quotes no score for that model" in note
+    rows = json.loads(pathlib.Path("deliverables/model-screen.json").read_text())[fallback]
+    empty = sum(not row["answer"].strip() for row in rows)
+    assert f"{empty} of its {len(rows)} replies" in note.replace("\n", " "), "the count comes from the saved rows"
     assert "0.42" in note and "qwen2.5-coder:7b" in note
 
 
@@ -444,7 +448,27 @@ def test_the_payload_names_the_model_that_actually_answered():
     result = {"answer": "a [1]", "sources": [], "refused": False, "error": None, "model": demo.MODELS[1]}
     p = demo.payload(result, "nvidia", 1.0)
     assert p["generator"] == demo.MODELS[1]
-    assert demo.MODELS[1] in p["notice"] and "has not been measured" in p["notice"]
+    assert demo.MODELS[1] in p["notice"] and "quotes no score for that model" in p["notice"]
+
+
+def test_a_declined_answer_carries_no_link_code():
+    """The page shows a decline as a plain quote, so a Markdown link in it is printed
+    as raw text. Seen live on 2026-12-26: "the provided sources ([[1]](#src-1)..."."""
+    result = {
+        "answer": "The sources do not answer this. None of [1] or [2, 3] says so.",
+        "sources": [{"n": n, "version": "2.0.51", "path": "p.rst", "heading": "H", "text": "t"} for n in (1, 2, 3)],
+        "refused": True,
+        "error": None,
+    }
+    p = demo.payload(result, "nvidia", 1.0)
+    assert p["status"] == "declined"
+    assert "#src-" not in p["answer_md"] and "[1]" in p["answer_md"]
+
+
+def test_no_notice_says_the_search_is_unchanged():
+    """The symptom glossary changed what search returns after every score quoted here."""
+    for model in demo.MODELS:
+        assert "unchanged" not in demo.hosted_notice(model)
 
 
 def test_every_golden_question_survives_the_lookup_guard():
@@ -505,7 +529,6 @@ def test_the_notice_does_not_say_the_sources_are_below():
     """On a wide screen the sources sit beside the answer, not below it."""
     for text in (demo.HOSTED_NOTICE, demo.hosted_notice("some/fallback-model")):
         assert "sources below" not in text
-        assert "five sources listed with this answer" in text
 
 
 def test_a_grouped_citation_links_each_source_and_marks_each_one_cited():
