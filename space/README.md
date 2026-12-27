@@ -8,10 +8,10 @@ chunks of the SQLAlchemy 1.4 and 2.0 documentation finds five pages; a language 
 from those pages only, citing them, and says so when they do not answer.
 
 **What is measured, and what is not.** Retrieval puts the verified answer page in the top five for
-64% of the 91 answerable questions in a hand-verified 100-question golden set. End to end, with
+68% of the 91 answerable questions in a hand-verified 100-question golden set (64% when the answers below were measured). End to end, with
 `qwen2.5-coder:7b`, 42% of those questions got an answer with the right page in hand (lab machine).
 **This page uses a different generator** (`nvidia/nemotron-3-ultra-550b-a55b`), because this hosting
-cannot run the local model. Measured once on the same 100 questions, retrieval and prompt (2026-09-13):
+cannot run the local model. Measured once on the same 100 questions, retrieval and prompt as the local model (2026-09-13):
 **58%** end to end, no fabrications on the 9 unanswerable questions, and **91%** of its answers judged
 fully supported by the pages it was given. Supported is not the same as correct.
 

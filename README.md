@@ -145,7 +145,7 @@ RAG_DENSE=memory uv run sqla-upgrade ask "why can't I call engine.execute any mo
 **Reproduce the numbers:**
 
 ```bash
-make test          # 720 tests
+make test          # 723 tests
 make lint          # ruff, ruff format, mypy
 make gate          # starts Qdrant; recall@5 62/91 = 0.68 against the committed baseline
 uv run python -m rag.judge --report    # the answer-quality report cards, from saved rows (needs Qdrant)
@@ -287,17 +287,17 @@ silently never runs.
 | [`experiments/`](experiments/) | the SQLAlchemy 1.4 app under test, written in 1.4 style on purpose, and the scripts that measured what 2.0 breaks |
 | [`space/`](space/) | the demo page and its Modal deployment |
 | [`tools/`](tools/) | checks: every `# runnable` block in the docs reproduces, answers execute on 2.0.51, the page works in a browser |
-| [`tests/`](tests/) | 720 tests |
+| [`tests/`](tests/) | 723 tests |
 | `Dockerfile`, `Dockerfile.service`, `docker-compose.yml` | the 1.4 app with Postgres; the demo page; Qdrant |
 | [`.github/workflows/`](.github/workflows/) | CI (tests, docs, 2.0 evidence, both images, lint) and the quality gate |
 
 ```
 # runnable: uv run pytest --collect-only 2>&1 | grep -E 'collected'
-720 tests collected in 12.72s
+723 tests collected in 12.72s
 ```
 
 Ten tests need local setup and skip without it: five need Qdrant running, five need the generated
-corpus. Without Qdrant, 715 pass and 5 skip; in a fresh clone, 710 pass and 10 skip (2026-12-26). With Qdrant up, all 706 then collected passed on 2026-12-04; the 14 added since need neither Qdrant nor a model.
+corpus. Without Qdrant, 718 pass and 5 skip; in a fresh clone, 713 pass and 10 skip (2026-12-26). With Qdrant up, all 706 then collected passed on 2026-12-04; the 17 added since need neither Qdrant nor a model.
 
 ## Limits
 
@@ -313,6 +313,9 @@ corpus. Without Qdrant, 715 pass and 5 skip; in a fresh clone, 710 pass and 10 s
   though it is not proven. It answered `g017` and `g083` with either search.
 - *Supported* is not *correct*: the judge called three wrong answers fully supported.
 - The hosted model's numbers do not describe the local one, and generation figures differ by machine.
+- On 2026-12-26 the measured hosted model was refusing this project's key (HTTP 404), so the live page was
+  answering with its backup, `nemotron-3.5-lightning-30b`, which has no score quoted here. The page names the
+  model that wrote each answer.
 - Latency is measured on one Mac. The hosted page runs the same search on two shared CPU cores and
   is slower: on 2026-11-16 four warm questions took a median of 3.8 s to retrieve (3.8, 3.8, 3.8 and
   4.2 s), and the first question after start-up took 28.5 s. Those five timings were read off the

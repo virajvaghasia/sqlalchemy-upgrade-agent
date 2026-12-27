@@ -12,7 +12,8 @@ of green CI after the real figure became 0.
 Each number below is derived from a COMMITTED artifact, so this runs in CI where
 `corpus/chunks.jsonl` (gitignored) is absent.
 
-It deliberately does NOT pin the measured rates (64%, 0.42). Those live in
+The search rate is recomputed from the committed gate baseline. It deliberately does NOT
+pin the measured answer rate (0.42). That lives in
 `deliverables/`; re-deriving them here would need Qdrant and
 a model, and `tools/check_page.py` plus `rag.score` already own them.
 """
@@ -27,6 +28,20 @@ PAGE = ROOT / "space" / "static" / "index.html"
 
 def page_text() -> str:
     return PAGE.read_text(encoding="utf-8")
+
+
+def test_search_rate_matches_the_committed_gate_baseline():
+    """The page said 0.64 for 18 days after a search change made it 0.68: nothing compared them."""
+    items = json.loads((ROOT / "deliverables" / "golden.json").read_text())["items"]
+    hits = {
+        r["id"]: r["hits"][:5] for r in json.loads((ROOT / "deliverables" / "gate-baseline.json").read_text())["rows"]
+    }
+    answerable = [i for i in items if i["answerable"]]
+    found = sum(bool(set(i["answer_chunks"]) & set(hits[i["id"]])) for i in answerable)
+    rate = found / len(answerable)
+    page = page_text()
+    assert f"<dt>{rate:.2f}</dt><dd><b>Right page found</b>" in page
+    assert f"improved to {rate:.0%}" in page and f"width:{rate:.0%}" in page
 
 
 def test_passage_count_matches_the_committed_chunk_stats():

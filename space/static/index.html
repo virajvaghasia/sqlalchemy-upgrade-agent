@@ -562,8 +562,8 @@
       <section class="bench" aria-label="Benchmark">
         <p class="bench-head"><b>Benchmark</b><span>100 questions, checked by hand</span></p>
         <dl class="figures strip">
-        <div class="fig"><dt>0.64</dt><dd><b>Right page found</b>in the five pages the model is given.<span class="meter"><i style="width:64%"></i></span></dd></div>
-        <div class="fig"><dt>0.42</dt><dd><b>Answered from it</b>page shown, and the answer uses it.<span class="meter"><i style="width:42%"></i></span></dd></div>
+        <div class="fig"><dt>0.68</dt><dd><b>Right page found</b>in the five pages the model is given.<span class="meter"><i style="width:68%"></i></span></dd></div>
+        <div class="fig"><dt>0.42</dt><dd><b>Answered from it</b>page shown, and the answer uses it. Measured on the earlier search (0.64).<span class="meter"><i style="width:42%"></i></span></dd></div>
         <div class="fig"><dt>100</dt><dd><b>Test questions</b>each with the page that answers it.</dd></div>
         <div class="fig"><dt>9</dt><dd><b>Unanswerable</b>no answer in the docs; should be refused.</dd></div>
         <div class="fig"><dt>3,284</dt><dd><b>Passages searched</b>from the 1.4 and 2.0 documentation.</dd></div>
@@ -614,7 +614,7 @@
       </div>
       <div>
         <p><strong>The answer pages were proposed by keyword search</strong>, a channel the graded system does not use. Picking them with the system's own search would have graded the benchmark against itself and scored close to perfect while measuring nothing.</p>
-        <p><strong>Retrieval and generation are scored apart.</strong> Search puts the right page in front of the model 64% of the time; answers that use it arrive 42% of the time. That gap is not a search problem, and averaging the two would have hidden it.</p>
+        <p><strong>Retrieval and generation are scored apart.</strong> When the answers were measured, search put the right page in front of the model 64% of the time, and answers that used it arrived 42% of the time. That gap is not a search problem, and averaging the two would have hidden it. Search has since been improved to 68%.</p>
       </div>
     </div>
   </section>
