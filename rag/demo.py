@@ -27,11 +27,13 @@ this repo has measured.
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import html
 import json
 import math
 import os
+import queue
 import re
 import threading
 import time
@@ -77,11 +79,24 @@ from rag import ask
 #     most of the time when the first model is down; without it, never. An empty reply
 #     now counts as the model failing (see `nvidia_post`), so the page shows its error
 #     state instead of an empty answer.
+#
+# 2026-12-27, ROUND 2 (`rag.screen --run --round2`): the measured default, nemotron-3-ultra-550b,
+# had returned 404 on this key since at least 12-26, and lightning took one to two minutes an
+# answer, nearly all of it thinking. nemotron-3.5-super-vl-120b with thinking OFF delivered the
+# same 52 of 91 as the lost model's saved run, answered 1 of the 9 unanswerable questions
+# against 2, and took a median of 3.1 s. Lightning with thinking off is fast and useless here:
+# 14 of 91. So lightning keeps thinking, and stays only as the last resort described above.
 MODELS = [
-    "nvidia/nemotron-3-ultra-550b-a55b",  # measured here: 0.58 end to end, 91% faithful
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
     "nvidia/nemotron-3.5-lightning-30b-a3b",  # no figure quoted: 6 of 100 replies empty
 ]
 MODEL = MODELS[0]
+# Asked with thinking switched off, which is how the screen measured them.
+THINKING_OFF = {"nvidia/nemotron-3.5-super-vl-120b-a12b"}
+# The default's slowest tenth took 7 s or more in the screen; past this it is stuck, not slow.
+FIRST_TIMEOUT = 45
+# 97 of the screen's 100 replies arrived within this; the other three took 14.6, 16.0 and 50.5 s.
+SECOND_TRY_AFTER = 12
 PREVIOUS_MODEL = "deepseek-ai/deepseek-v4-flash-0731"
 NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 KEY_VAR = "NVIDIA_API_KEY"
@@ -133,18 +148,15 @@ MEASURED_MODEL_NOTICE = (
     "0.42 end to end on the lab machine and 0.43 on the Mac, with the same retrieval and prompt."
 )
 
-# The two figures are Step 4d's end to end and Step 4g's faithfulness, judged on the pages
-# exactly as the model saw them. A test re-derives both from
-# deliverables/nemotron-all-phase6.json, so they cannot drift from the rows.
-# Renamed from NOT_THE_MEASURED_MODEL on 2026-09-21: while the page served an unmeasured model that
-# name was the point of the notice, and now that the page serves the measured one it would be false.
+# The page model's figures come from the round-2 screen. A test re-derives them from
+# deliverables/model-screen.json, so they cannot drift from the rows.
 HOSTED_NOTICE = (
-    f"Answers here are written by `{MODEL}`, and this project did measure that model: "
-    f"0.58 end to end, with 91% of its answers judged fully supported by the pages it was given "
-    f"(2026-09-13; supported is not the same as correct). The system of record is still "
-    f"`qwen2.5-coder:7b`, which scores 0.42 end to end, and that is the model the answer figures on "
-    f"this page describe. The prompt and the search have both been improved since those scores, so "
-    f"they describe the earlier version."
+    f"Answers here are written by `{MODEL}`. On the project's 100 test questions it gave an answer, with the "
+    f"right page in front of it, on 52 of the 91 the docs can answer (2026-12-27), and it answered "
+    f"1 of the 9 they cannot. The main claim of each of those 52 answers was run on SQLAlchemy 2.0.51 where "
+    f"that was possible, and 48 of 50 held; the checks were written with AI help. "
+    f"The system of record is `qwen2.5-coder:7b`, which scores 0.42 end to end, and that is the model the "
+    f"answer figures on this page describe. The search has been improved since those scores."
 )
 
 
@@ -161,7 +173,7 @@ def hosted_notice(model: str | None = None) -> str:
     return (
         f"Answers here are written by `{model}`, and **this page quotes no score for that "
         f"model**: on the project's test questions, 6 of its 100 replies came back empty. It answered "
-        f"because `{MODEL}`, which was measured (0.58 end to end), did not respond. The system of record is `qwen2.5-coder:7b` at 0.42 end to end, and "
+        f"because `{MODEL}`, which was tested (52 of 91), did not respond. The system of record is `qwen2.5-coder:7b` at 0.42 end to end, and "
         f"that is the model the answer figures on this page describe. The prompt and the search have "
         f"both been improved since those scores."
     )
@@ -251,41 +263,89 @@ def nvidia_post(messages: list[dict], key: str, timeout: int = 180) -> dict:
     rate-limit headers, so a 429 in that file is the only place "the limit was
     reached" is ever visible, and a 404 is how an entitlement disappears.
     """
-    from rag import usage as usage_mod
-
     last: Exception | None = None
     for model in MODELS:
-        body = {"model": model, "temperature": ask.TEMPERATURE, "max_tokens": 8192, "messages": messages}
-        request = urllib.request.Request(
-            NVIDIA_URL,
-            data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
-        )
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                data = json.loads(response.read())
-        except urllib.error.HTTPError as exc:
-            usage_mod.record(model, None, "demo.nvidia_post", status=exc.code)
+            if model == MODEL:
+                return _first_of_two(messages, key, min(timeout, FIRST_TIMEOUT))
+            return _ask_model(model, messages, key, timeout)
+        except (urllib.error.URLError, TimeoutError) as exc:  # HTTPError and EmptyReply are URLErrors
             last = exc
-            continue
-        except (urllib.error.URLError, TimeoutError) as exc:
-            usage_mod.record(model, None, "demo.nvidia_post", status=None)
-            last = exc
-            continue
-        choices = data.get("choices") or []
-        if not choices or not ((choices[0].get("message") or {}).get("content") or "").strip():
-            # 200 with no choices, or with a choice whose text is empty. Both seen live
-            # (the second on 5 of 99 real questions to a reasoning model that spent its
-            # whole budget thinking), and both indistinguishable from success unless
-            # checked: the page would say "Answered" above nothing. Treat either as
-            # this model failing and try the next one.
-            usage_mod.record(model, data.get("usage"), "demo.nvidia_post", status=None)
-            last = EmptyReply(f"{model} returned no answer text")
-            continue
-        usage_mod.record(model, data.get("usage"), "demo.nvidia_post")
-        data["_model"] = model
-        return data
     raise last if last is not None else RuntimeError("no hosted model configured")
+
+
+def _ask_model(model: str, messages: list[dict], key: str, timeout: float) -> dict:
+    """One request to one hosted model. Raises if there is no answer text to show."""
+    from rag import usage as usage_mod
+
+    body = {"model": model, "temperature": ask.TEMPERATURE, "max_tokens": 8192, "messages": messages}
+    if model in THINKING_OFF:
+        body["chat_template_kwargs"] = {"enable_thinking": False}
+    request = urllib.request.Request(
+        NVIDIA_URL,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            data = json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        usage_mod.record(model, None, "demo.nvidia_post", status=exc.code)
+        raise
+    except (urllib.error.URLError, TimeoutError):
+        usage_mod.record(model, None, "demo.nvidia_post", status=None)
+        raise
+    choices = data.get("choices") or []
+    if not choices or not ((choices[0].get("message") or {}).get("content") or "").strip():
+        # 200 with no choices, or with a choice whose text is empty. Both seen live
+        # (the second on 5 of 99 real questions to a reasoning model that spent its
+        # whole budget thinking), and both indistinguishable from success unless
+        # checked: the page would say "Answered" above nothing. Treat either as
+        # this model failing and try the next one.
+        usage_mod.record(model, data.get("usage"), "demo.nvidia_post", status=None)
+        raise EmptyReply(f"{model} returned no answer text")
+    usage_mod.record(model, data.get("usage"), "demo.nvidia_post")
+    data["_model"] = model
+    return data
+
+
+def _first_of_two(messages: list[dict], key: str, timeout: float) -> dict:
+    """Ask the page's model; if it is still silent after `SECOND_TRY_AFTER`, ask it again
+    and use whichever reply comes first. A slow reply is usually one stuck request, not a
+    slow model, so waiting it out was costing a visitor up to a minute. A quick failure (a
+    404, an empty reply) is not asked again: the next model is tried straight away."""
+    replies: queue.Queue = queue.Queue()
+    started = time.monotonic()
+
+    def send(wait: float) -> None:
+        def work() -> None:
+            try:
+                replies.put(_ask_model(MODEL, messages, key, wait))
+            except Exception as exc:  # carried to the caller's thread, which decides
+                replies.put(exc)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    send(timeout)
+    waiting = 1
+    try:
+        reply = replies.get(timeout=min(SECOND_TRY_AFTER, timeout))
+    except queue.Empty:
+        reply = None
+        left = timeout - (time.monotonic() - started)
+        if left > 0:
+            send(left)
+            waiting = 2
+    while reply is None or (isinstance(reply, Exception) and waiting > 1):
+        if reply is not None:
+            waiting -= 1
+        try:
+            reply = replies.get(timeout=max(0.0, timeout - (time.monotonic() - started)))
+        except queue.Empty:
+            raise TimeoutError(f"{MODEL} did not answer in {timeout:.0f} s") from None
+    if isinstance(reply, Exception):
+        raise reply
+    return reply
 
 
 def ollama_post(messages: list[dict], key: str | None) -> dict:
@@ -414,13 +474,15 @@ def _answer_traced(question, key, session, limiter, retrieve, post, tracer, root
         }
     timings["generate_ms"] = round((time.perf_counter() - started) * 1000)
     text = (data["choices"][0]["message"].get("content") or "").strip()
+    # A repeated "ANSWER:" in front of the refusal sentence would otherwise show as an answer.
+    refused = ask.refused(ANSWER_LABEL.sub("", text))
     if root:
-        root.update(output={"refused": ask.refused(text), "answer": text})
+        root.update(output={"refused": refused, "answer": text})
     # `_model` is set by nvidia_post when a fallback answered; the page names it.
     return {
         "answer": text,
         "sources": sources,
-        "refused": ask.refused(text),
+        "refused": refused,
         "error": None,
         "model": data.get("_model", model),
         "timings": timings,
@@ -486,9 +548,59 @@ def readable(text: str) -> str:
 CITATION_GROUP = re.compile(r"(?<![\w\]\)])\[(\d+(?:\s*,\s*\d+)+)\]")
 
 
+# `[3][4]`: neighbours. `judge.CITATION` skips the second one, because in code `row[3][4]`
+# is a subscript. The guard in front keeps that case out here too.
+CITATION_RUN = re.compile(r"(?<![\w\]\)])(?:\[\d+\]){2,}")
+
+
 def split_citation_groups(text: str) -> str:
-    """`[4, 5]` -> `[4] [5]`, so each number is linked and counted on its own."""
-    return CITATION_GROUP.sub(lambda m: " ".join(f"[{n.strip()}]" for n in m.group(1).split(",")), text)
+    """`[4, 5]` and `[4][5]` -> `[4] [5]`, so each number is linked and counted on its own."""
+    text = CITATION_GROUP.sub(lambda m: " ".join(f"[{n.strip()}]" for n in m.group(1).split(",")), text)
+    return CITATION_RUN.sub(lambda m: m.group(0).replace("][", "] ["), text)
+
+
+ANSWER_LABEL = re.compile(r"\A\s*\**ANSWER:\**[ \t]*\n*")  # the prompt ends with it; a model may repeat it
+CITED_FENCE = re.compile(r"\A(```[^\n]*\n)[ \t]*((?:\[\d+\][ \t]*)+)\n")
+CITATION_LINE = re.compile(r"\A((?:\[\d+\][ \t]*)+)\n(?=.)", re.S)
+
+
+def is_python(block: str) -> bool:
+    """Whether a paragraph is code: it parses, and it does something. One word of prose
+    parses too (as a name), so every statement must be one that prose cannot be."""
+    try:
+        body = ast.parse(block).body
+    except (SyntaxError, ValueError):
+        return False
+    code = (ast.Assign, ast.AnnAssign, ast.Import, ast.ImportFrom, ast.With, ast.FunctionDef, ast.ClassDef, ast.For)
+    return bool(body) and all(
+        isinstance(s, code) or (isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)) for s in body
+    )
+
+
+# The 2.0 migration guide imports Session from this module. On 2.0.51 there is no such module
+# and on 1.4.52 it has no Session, and the model copies the line. Correct it in the answer so the code a visitor pastes will run.
+MISPRINT = "sqlalchemy.future.orm"
+
+
+def tidy(answer: str) -> str:
+    """What a model leaves around its answer, cleaned for display: a repeated "ANSWER:"
+    label, a citation inside the code a visitor would copy, code with no fence, and the
+    docs' one import that cannot run."""
+    out = []
+    answer = answer.replace(MISPRINT, "sqlalchemy.orm")
+    for part in FENCE.split(ANSWER_LABEL.sub("", answer)):
+        if FENCE.fullmatch(part):
+            out.append(CITED_FENCE.sub(lambda m: f"{m.group(2).strip()}\n\n{m.group(1)}", part))
+            continue
+        blocks = re.split(r"(\n{2,})", part)
+        for i, block in enumerate(blocks):
+            cite = CITATION_LINE.match(block)
+            code = block[cite.end() :] if cite else block
+            if is_python(code):
+                fenced = f"```python\n{code.strip(chr(10))}\n```"
+                blocks[i] = f"{cite.group(1).strip()}\n\n{fenced}" if cite else fenced
+        out.append("".join(blocks))
+    return "".join(out)
 
 
 def link_citations(answer: str, n_sources: int) -> str:
@@ -510,7 +622,7 @@ def link_citations(answer: str, n_sources: int) -> str:
     # inline code first hid every role from `readable`. Roles are converted
     # first (outside fenced blocks), then citations are linked outside code.
     out = []
-    for part in FENCE.split(answer):
+    for part in FENCE.split(tidy(answer)):
         if FENCE.fullmatch(part):
             out.append(part)
             continue

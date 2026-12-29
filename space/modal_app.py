@@ -10,7 +10,7 @@ Modal's Starter credits fit the ~4 GB RAM the page needs
 
 The page is the same `web.py` + `rag/demo.py` path, with dense search in memory. Generator is
 NVIDIA (nemotron); the page's notice quotes that model's own measured numbers
-(0.58 end to end; 91% supported) and names the 0.42 as qwen's.
+(52 of 91 delivered) and names the 0.42 as qwen's.
 
 Keep DEPS in sync with space/requirements.txt (minus torch — see below). Do not
 `Path.read_text()` that file at import time: Modal re-imports this module inside
@@ -23,6 +23,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import modal
+
+# The GoatCounter account that counts visits; empty means nothing is counted.
+GOATCOUNTER = ""
 
 HERE = Path(__file__).resolve().parent
 DIST = HERE / "dist"
@@ -52,6 +55,7 @@ image = (
         {
             "RAG_DENSE": "memory",
             "DEMO_GENERATOR": "nvidia",
+            "DEMO_GOATCOUNTER": GOATCOUNTER,
             "HF_HOME": "/cache/huggingface",
             "TRANSFORMERS_CACHE": "/cache/huggingface",
             "HF_HUB_CACHE": "/cache/huggingface",

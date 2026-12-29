@@ -16,8 +16,8 @@ the BM25 query.
 
 WHAT IT DOES NOT DO
 
-- It does not touch the meaning half of search. The embedded question is the
-  question as typed. Sending the extra words to both halves was measured as the
+- With one exception (below), it does not touch the meaning half of search. The
+  embedded question is the question as typed. Sending the extra words to both halves was measured as the
   other arm and broke 4 questions (g017, g041, g047, g051) while fixing 8.
 - It does not touch the reranker: it re-scores against the question as typed.
 - It does not call a model. It is a list of regexes.
@@ -37,7 +37,22 @@ were known beforehand from earlier work, and nothing here covers g087.
 
 The control's top 5 matched the committed gate baseline on every question.
 
-So it passes the shipping rule and is NOT a proven improvement: four with none
+THE ONE CASE THAT REACHES BOTH HALVES (2026-12-28)
+
+"My inserts are not saved, do I need to commit?" was declined on the page, and the
+glossary was part of the cause: "not saved" matched the backref row and pulled in
+the wrong pages. A write lost for want of a commit (entry 24 in BREAKAGES.md) now
+has its own rule. It replaces the other rows' words, and it adds one sentence to
+the embedded query too, because the keyword half alone could not lift the right
+page: on ten phrasings written for this, nine matched, and the page explaining that
+2.0 stopped committing for you reached the top five for all nine (three before, and
+only six with the keyword half alone). The tenth names no symptom the pattern knows.
+
+It matches none of the 100 golden questions, so it cannot have broken one, and the
+golden score says nothing about whether it helps. The ten phrasings were written
+here, by the person writing the pattern, so nine of nine flatters it.
+
+So the 18 rows pass the shipping rule and are NOT a proven improvement: four with none
 lost has a one-in-eight chance under no effect. It fires on 32 of the 91
 answerable questions. Two of the four fixes (g052, g057) are real Stack Overflow
 questions; the other two were written in this repo from the same BREAKAGES.md the
@@ -113,8 +128,35 @@ GLOSSARY: list[tuple[str, str]] = [
 _COMPILED = [(re.compile(pattern), words) for pattern, words in GLOSSARY]
 
 
+# 24 a write through a Connection that nobody committed: silent, so again only symptoms.
+LOST_WRITE = re.compile(
+    r"(need|have|forg[eo]t|should|must|supposed) (i )?(to )?(call |run )?(a )?commit"
+    r"|(inserts?|updates?|deletes?|writes?|rows?|data|changes)\b.*\b"
+    r"(disappear\w*|lost|gone|vanish\w*|not (being )?(saved|persisted|committed|written))"
+    r"|without (a |calling )?commit"
+    r"|(isn'?t|aren'?t|not) (being )?(saved|persisted|committed)"
+)
+# The same symptom with one of these words is the backref break, row 23.
+NOT_LOST_WRITE = re.compile(r"backref|relationship|cascade|many-to-one|\bappend")
+LOST_WRITE_WORDS = "commit as you go Connection.commit engine.begin library level autocommit removed"
+LOST_WRITE_MEANING = "Connection does not autocommit in 2.0, call commit() after execute insert"
+
+
+def is_lost_write(question: str) -> bool:
+    q = question.lower()
+    return bool(LOST_WRITE.search(q)) and not NOT_LOST_WRITE.search(q)
+
+
+def meaning(question: str) -> str:
+    """What the embedded half of search is given: the question as typed, except for a
+    lost write (see the module docstring)."""
+    return f"{question} {LOST_WRITE_MEANING}" if is_lost_write(question) else question
+
+
 def expansion(question: str) -> str:
     """The doc words for every row the question matches, or '' if none."""
+    if is_lost_write(question):
+        return LOST_WRITE_WORDS
     q = question.lower()
     return " ".join(words for rx, words in _COMPILED if rx.search(q))
 

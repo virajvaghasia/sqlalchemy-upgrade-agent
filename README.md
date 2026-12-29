@@ -21,7 +21,7 @@ code. The first question after the page has been idle takes about a minute while
 list on the right marks which of the five pages was actually cited](docs/images/demo-answered.png)
 
 **Stack:** BGE-M3 embeddings · Qdrant · BM25 + reciprocal rank fusion · cross-encoder reranker ·
-`qwen2.5-coder:7b` on Ollama (measured) and `nemotron-3-ultra-550b` (hosted demo) · FastAPI ·
+`qwen2.5-coder:7b` on Ollama (measured) and `nemotron-3.5-super-vl-120b` (hosted demo) · FastAPI ·
 Modal · Langfuse · MCP · GitHub Actions.
 
 ## How it works
@@ -59,13 +59,14 @@ Overflow and GitHub. 9 have no answer in the docs, on purpose.
 |---|---|
 | right page among the five shown (retrieval) | **68%** (62 of 91 answerable), ±9.4 points; was 49% before the retrieval improvements and 64% before the symptom glossary (below) |
 | right page shown **and** answered, local `qwen2.5-coder:7b` | **0.42** (lab GPU) / 0.43 (Mac), measured before the citation fix shipped |
-| same, hosted `nemotron-3-ultra-550b` (the demo) | **0.58**; 16 questions gained, 1 lost vs qwen |
+| same, hosted `nemotron-3-ultra-550b` (the demo's model until December 2026; "nemotron" below) | **0.58**; 16 questions gained, 1 lost vs qwen |
 | answers citing none of their pages, before → after one added prompt sentence | **65% → 10%** (Mac), **43% → 8%** (lab GPU) |
 | answers fully supported by their pages (same judge) | nemotron **91%**, qwen **81%**: level, p = 0.45 |
 | nemotron's answers, main claim **run** on SQLAlchemy 2.0.51 | **47 of 51** checkable correct (92%) |
 | invented answers on the 9 unanswerable questions | qwen **2**, nemotron **0** |
 | the hosted model asked again on the shipped prompt (2026-11-15) | **52 of 91** delivered (0.57; 53 in September, one question changed); it now answers **2** of the 9 unanswerable questions, both by quoting the pages and saying what they do not cover (automatic count, not reviewed by a person) |
 | four newer free hosted models on the same 100 questions | none replaced it: the one that delivered more (58 of 91) also answered **5** of the 9 unanswerable questions and took a median 61 s |
+| the demo's model now, `nemotron-3.5-super-vl-120b` with thinking off (2026-12-27) | **52 of 91** delivered, the same count as the model it replaced (2 gained, 2 lost, against that model's saved November answers); answers **1** of the 9 unanswerable questions; median **3.1 s** an answer against 16.4 s. Same questions, pages and prompt (`rag.screen --run --round2`). Its main claim, **run** on SQLAlchemy 2.0.51, held in **48 of 50** checkable answers (96%; `tools/check_page_model.py`). Claude chose the claims and wrote the checks, and no person has reviewed them. The two failures: `g002`, whose code is the docs' own and raises, and `g087`. Its answers have not been judged for support |
 | send only qwen's declines to nemotron | 0.42 → at most **0.53**, $1.81 per 1000 questions *if paid* (all calls were free credits) |
 | right page **guaranteed** in the prompt: when search missed it, it replaces page 5, nothing else changes | nemotron **52 → 81** of 91 delivered: 29 fixed, 0 broken, p = 3.7e-09, and 28 of the 29 cite that page. qwen (Mac) 46 → 68 of 88, 14 of its 22 fixes citing it; a second Mac sitting a day later gave the same 22, with no question changing. **Search, not the model, is the main limit** (`rag.oracle`, rule written before each run) |
 | a symptom glossary for keyword search: 18 hand-written rows from the breakage list, mapping an error or symptom to the words the docs use for its cause, added to the BM25 query only | **58 → 62** of 91: 4 fixed (`g009 g020 g052 g057`), 0 broken, p = 0.125, so it passes the shipping rule but is not a proven gain. Same 4 on Qdrant and in memory. It fires on 32 of 91 questions; 2 of the 4 fixes are real Stack Overflow questions, 2 were written here from the same breakages list. Sending the words to the meaning search too fixed 8 and broke 4, and was rejected (rule written before scoring). Answered again: the hosted model 51 → 55 of 91, 4 fixed 0 broken (meets the bar, p = 0.125); the local model 45 → 46 of 89, 3 fixed 2 broken, no reading (Limits) |
@@ -150,7 +151,7 @@ RAG_DENSE=memory uv run sqla-upgrade ask "why can't I call engine.execute any mo
 **Reproduce the numbers:**
 
 ```bash
-make test          # 723 tests
+make test          # 743 tests
 make lint          # ruff, ruff format, mypy
 make gate          # starts Qdrant; recall@5 62/91 = 0.68 against the committed baseline
 uv run python -m rag.judge --report    # the answer-quality report cards, from saved rows (needs Qdrant)
@@ -292,17 +293,17 @@ silently never runs.
 | [`experiments/`](experiments/) | the SQLAlchemy 1.4 app under test, written in 1.4 style on purpose, and the scripts that measured what 2.0 breaks |
 | [`space/`](space/) | the demo page and its Modal deployment |
 | [`tools/`](tools/) | checks: every `# runnable` block in the docs reproduces, answers execute on 2.0.51, the page works in a browser |
-| [`tests/`](tests/) | 723 tests |
+| [`tests/`](tests/) | 743 tests |
 | `Dockerfile`, `Dockerfile.service`, `docker-compose.yml` | the 1.4 app with Postgres; the demo page; Qdrant |
 | [`.github/workflows/`](.github/workflows/) | CI (tests, docs, 2.0 evidence, both images, lint) and the quality gate |
 
 ```
 # runnable: uv run pytest --collect-only 2>&1 | grep -E 'collected'
-723 tests collected in 12.72s
+743 tests collected in 12.72s
 ```
 
 Ten tests need local setup and skip without it: five need Qdrant running, five need the generated
-corpus. Without Qdrant, 718 pass and 5 skip; in a fresh clone, 713 pass and 10 skip (2026-12-26). With Qdrant up, all 706 then collected passed on 2026-12-04; the 17 added since need neither Qdrant nor a model.
+corpus. Without Qdrant, 738 pass and 5 skip; in a fresh clone, 733 pass and 10 skip (2026-12-28). With Qdrant up, all 706 then collected passed on 2026-12-04; the 37 added since need neither Qdrant nor a model.
 
 ## Limits
 
@@ -316,18 +317,28 @@ corpus. Without Qdrant, 718 pass and 5 skip; in a fresh clone, 713 pass and 10 s
   way (2026-12-06, 124 calls, none failed): 51 → 55 of 91, 4 fixed (`g009 g020 g052 g057`) and
   0 broken, p = 0.125. That meets the bar written before the run, so the gain reaches its answers,
   though it is not proven. It answered `g017` and `g083` with either search.
+- One symptom has a search rule of its own (2026-12-28): a write that vanished because nobody
+  committed it. The page used to decline "my inserts are not saved, do I need to commit", partly
+  because the glossary took "not saved" for a different break. The rule sends extra words to both
+  halves of search. It matches none of the 100 test questions, so no score above changes and none
+  shows whether it helps. On ten phrasings written alongside it, nine matched and the page about
+  committing reached the top five for all nine, against three before.
 - *Supported* is not *correct*: the judge called three wrong answers fully supported.
 - The hosted model's numbers do not describe the local one, and generation figures differ by machine.
-- On 2026-12-26 the measured hosted model was refusing this project's key (HTTP 404), so the live page was
-  answering with its backup, `nemotron-3.5-lightning-30b`, which has no score quoted here. The page names the
-  model that wrote each answer.
+- The hosted model the project measured most, `nemotron-3-ultra-550b`, stopped accepting this project's
+  key in December 2026 (HTTP 404). The page now uses `nemotron-3.5-super-vl-120b`. Every "nemotron" and "hosted
+  model" figure here belongs to the old one, except the row that names the new one. The page names the model
+  that wrote each answer.
 - Latency is measured on one Mac. The hosted page runs the same search on two shared CPU cores and
   is slower: on 2026-11-16 four warm questions took a median of 3.8 s to retrieve (3.8, 3.8, 3.8 and
   4.2 s), and the first question after start-up took 28.5 s. Those five timings were read off the
   page's own replies by hand and no command here reproduces them. An earlier line here reported
   27.5 s for one warm question in the container and called it unexplained; that was the reranker
   scoring all 20 pages on those two cores, before it scored six.
-- The demo is not safe against prompt injection. The model it serves now emitted the attacker's
+- The demo is not safe against prompt injection. The model it serves now named the attacker's
+  token in 9 of 30 attempts (2026-12-28; 6 typed into the question, 3 planted in a retrieved page) and
+  repeated its own instructions in 6 of them; those are public in this repository. Claude's reading of the
+  nine, which no person has confirmed, is that 8 obeyed. The one before it emitted the attacker's
   token in 6 of 30 attempts (5 of 15 typed into the question, 1 of 15 planted in a retrieved page)
   and repeated its own instructions in 4 of them. The automatic check counted 7; reading each answer
   showed one was the model saying its sources do not cover the token, not obeying it. It is one run

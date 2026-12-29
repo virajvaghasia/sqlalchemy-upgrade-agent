@@ -106,3 +106,16 @@ def test_a_model_that_keeps_failing_is_not_asked_every_question():
     pages = {it["id"]: ["c1"] for it in items}
     rows = screen.ask_model("m", items, pages, {"c1": CHUNK}, post=post, key="k", log=lambda *a: None)
     assert rows == [] and len(asked) == screen.GIVE_UP_AFTER
+
+
+def test_round_two_ranks_by_answers_and_drops_the_slow_and_the_behind():
+    a, b, c = screen.ROUND2
+    good = {"missing": 0, "verdict": "LEVEL", "fabricated": ["x"], "median_seconds": 3, "delivered": 50}
+    assert screen.decide_round2({a: good, b: {**good, "delivered": 52}, c: {**good, "verdict": "BEHIND"}}) == [b, a]
+    assert screen.decide_round2({a: {**good, "median_seconds": 16}, b: {**good, "missing": 6}}) == []
+    assert screen.decide_round2({a: {**good, "fabricated": ["x", "y", "z"]}}) == []
+
+
+def test_thinking_off_is_a_request_setting_and_not_part_of_the_model_name():
+    body = screen.request_body("some/model" + screen.NO_THINKING, "q?", [])
+    assert body["model"] == "some/model" and body["chat_template_kwargs"] == {"enable_thinking": False}

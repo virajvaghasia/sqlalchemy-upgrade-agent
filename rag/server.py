@@ -27,6 +27,12 @@ outcome, the model that answered, and how long search and generation each
 took. **The question text is not logged**, only its length: a visitor may paste
 their own code into the box.
 
+WHAT IS COUNTED
+
+Visits, with GoatCounter, only where `DEMO_GOATCOUNTER` names an account. The
+page sends the counts itself (`count` in index.html): no cookies, no third-party
+script, and never the question.
+
 HEALTH
 
     /healthz   the process is up. Touches nothing, so it cannot be slow.
@@ -42,6 +48,7 @@ import json
 import logging
 import os
 import pathlib
+import re
 import sys
 import time
 import uuid
@@ -65,6 +72,9 @@ LIMITER = demo.RateLimiter(per_hour=10**9, gap=0) if BACKEND == "ollama" else de
 # Langfuse tracing when its keys are set; None otherwise.
 TRACER = demo.langfuse_client()
 
+# The GoatCounter account that counts visits. Unset, or not a plain account name: nothing is counted.
+COUNTER_VAR = "DEMO_GOATCOUNTER"
+
 # None means "what rag.demo does by default". Tests replace these with stand-ins,
 # so the server is exercised with no model and no index.
 RETRIEVE = None
@@ -82,18 +92,18 @@ STATUS_FOR = {
     "generator_unavailable": 503,
 }
 
-# A measured choice: four questions the measured model answered with a
-# citation, one it declines with the page in hand, labelled.
+# Four questions the page's model answered every time it was asked on 2026-12-27, and one
+# the documentation does not cover, which it declined every time. The autocommit question
+# was here and is not now: the same model declined it on half of its tries.
 EXAMPLES = [
     {"label": "query.get() moved", "q": "query(User).get(1) warns LegacyAPIWarning, where did get move to"},
     {"label": "backref deprecated?", "q": "backref= in relationship is deprecated what should I use instead"},
-    {"label": "autocommit=True gone", "q": "Session(autocommit=True) is gone, what replaces autocommit mode"},
-    {"label": "insert(values=) broke", "q": "insert().values() keyword constructor style for update/delete broke"},
     {
-        "label": "engine.execute gone",
-        "q": "engine.execute select gone AttributeError use connection instead",
-        "declines": True,
+        "label": "plain SQL string fails",
+        "q": "conn.execute('SELECT 1') says ObjectNotExecutableError, how do I run a plain string",
     },
+    {"label": "engine.execute gone", "q": "engine.execute select gone AttributeError use connection instead"},
+    {"label": "how long is 1.4 supported?", "q": "How long will SQLAlchemy 1.4 be supported?", "declines": True},
 ]
 
 log = logging.getLogger("sqla_upgrade.request")
@@ -141,6 +151,12 @@ def _generator_configured() -> bool:
     return BACKEND == "ollama" or bool(_key())
 
 
+def counter_url() -> str | None:
+    account = os.environ.get(COUNTER_VAR, "")
+    # The value becomes a host name the visitor's browser calls, so nothing but a name passes.
+    return f"https://{account}.goatcounter.com/count" if re.fullmatch(r"[a-z0-9-]+", account) else None
+
+
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html")
@@ -167,6 +183,7 @@ def config():
         "generator": "qwen2.5-coder:7b" if BACKEND == "ollama" else demo.MODEL,
         "max_chars": demo.MAX_QUESTION_CHARS,
         "traced": TRACER is not None,
+        "counter_url": counter_url(),
     }
 
 

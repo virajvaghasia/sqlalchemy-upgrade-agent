@@ -23,6 +23,7 @@ page's drawing, not the answers; `tests/test_demo.py` tests the payload.
 
 import json
 import sys
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import sync_playwright
 
@@ -337,6 +338,60 @@ with sync_playwright() as p:
         and page.get_attribute("#answer", "aria-live") is None,
     )
     page.close()
+
+    # The visit counter. It ignores automated browsers, so this page has to deny being one, and
+    # the count requests are answered here: nothing reaches the real counter.
+    print("\nvisit counter")
+    SECRET = "my_private_table where did get move to"
+
+    def visit(counter, automated=False) -> list[dict]:
+        sent: list[dict] = []
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        if not automated:
+            page.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => false})")
+
+        def config(route):
+            route.fulfill(json={**route.fetch().json(), "counter_url": counter})
+
+        def counted(route):
+            sent.append({k: v[0] for k, v in parse_qs(urlsplit(route.request.url).query).items()})
+            route.fulfill(status=200, body="")
+
+        page.route("**/api/config", config)
+        page.route("**/api/ask", lambda r: r.fulfill(json={**ANSWERED, "sources": SOURCES}))
+        page.route("https://demo-test.goatcounter.com/**", counted)
+        page.goto(URL + "/?ref=linkedin")
+        page.wait_for_load_state("networkidle")
+        idle = "() => !document.getElementById('ask').classList.contains('busy')"
+        page.locator(".chip").first.click()
+        page.wait_for_function(idle)
+        page.locator(".brk").nth(1).click()
+        page.click("#ask")
+        page.wait_for_function(idle)
+        for _ in range(2):  # the same question twice is one question
+            page.fill("#q", SECRET)
+            page.click("#ask")
+            page.wait_for_function(idle)
+        page.wait_for_timeout(300)
+        page.close()
+        return sent
+
+    counter = "https://demo-test.goatcounter.com/count"
+    sent = visit(counter)
+    check(
+        "one visit with its source, then one event per question asked",
+        [s["p"] for s in sent] == ["/", "ask-example", "ask-example", "ask-own-question"]
+        and sent[0].get("r") == "linkedin"
+        and all(s.get("e") == "true" for s in sent[1:]),
+        ", ".join(s["p"] for s in sent),
+    )
+    check(
+        "the counter never gets the question text",
+        bool(sent) and all(set(s) <= {"p", "s", "e", "r", "rnd"} for s in sent) and "private" not in str(sent),
+    )
+    check("no account set: nothing is sent", visit(None) == [])
+    check("an automated browser is not counted", visit(counter, automated=True) == [])
 
     check("no JavaScript errors on any page", not errors, "; ".join(errors)[:200])
     browser.close()
