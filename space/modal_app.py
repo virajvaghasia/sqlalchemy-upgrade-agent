@@ -25,7 +25,7 @@ from pathlib import Path
 import modal
 
 # The GoatCounter account that counts visits; empty means nothing is counted.
-GOATCOUNTER = "sql-upgrade-agent"
+GOATCOUNTER = "sqlalchemy-upgrade-agent"
 
 HERE = Path(__file__).resolve().parent
 DIST = HERE / "dist"
