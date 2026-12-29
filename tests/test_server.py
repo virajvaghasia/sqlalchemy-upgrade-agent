@@ -135,6 +135,20 @@ def test_the_page_and_its_config_are_served(client):
     assert len(cfg["examples"]) == 5 and cfg["max_chars"] == demo.MAX_QUESTION_CHARS
 
 
+def test_visits_are_counted_only_where_an_account_is_set(client, monkeypatch):
+    monkeypatch.delenv(server.COUNTER_VAR, raising=False)
+    assert client.get("/api/config").json()["counter_url"] is None
+    monkeypatch.setenv(server.COUNTER_VAR, "my-demo")
+    assert client.get("/api/config").json()["counter_url"] == "https://my-demo.goatcounter.com/count"
+
+
+@pytest.mark.parametrize("bad", ["evil.example/x?", "My Demo", "a/b", "demo\n"])
+def test_a_counter_setting_that_is_not_an_account_name_counts_nothing(client, monkeypatch, bad):
+    """The value becomes a host name the visitor's browser calls."""
+    monkeypatch.setenv(server.COUNTER_VAR, bad)
+    assert client.get("/api/config").json()["counter_url"] is None
+
+
 def test_importing_the_server_does_not_switch_the_search_path(monkeypatch):
     """The server searches in memory; every measurement searches Qdrant. The switch
     is an environment variable, so setting it at import would silently move any

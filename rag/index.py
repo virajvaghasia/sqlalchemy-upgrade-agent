@@ -279,8 +279,8 @@ def retrieve(
       - `dedupe=True` — collapse cross-version twins, prefer 2.0.51
       - `rerank=True` — seat-5 CE promotion on the hybrid list
       - `glossary=True` — the BM25 query gets the doc words for any known 2.0
-        break the question describes (`rag/glossary.py`); the embedded query and
-        the reranker still see the question as typed
+        break the question describes (`rag/glossary.py`); the reranker still sees the
+        question as typed, and so does the embedded query, except for a lost write
 
     Pass `hybrid=False` / `dedupe=False` / `rerank=False` only to re-measure.
     """
@@ -308,13 +308,14 @@ def retrieve(
 
         channel = hybrid_mod.CHANNEL_DEPTH
         dense_fetch = channel if (version or not dedupe) else dedup_mod.overfetch_limit(channel)
-        dense_points = dense_points_fn(stats, query_vector(query), dense_fetch, flt, version)
+        from rag import glossary as glossary_mod
+
+        dense_query = glossary_mod.meaning(query) if glossary else query
+        dense_points = dense_points_fn(stats, query_vector(dense_query), dense_fetch, flt, version)
         if dedupe and not version:
             dense_points = dedup_mod.dedupe_points(dense_points, channel)
         else:
             dense_points = dense_points[:channel]
-
-        from rag import glossary as glossary_mod
 
         sparse_query = glossary_mod.expand(query) if glossary else query
         sparse_hits = bm25_mod.get_index().search(sparse_query, limit=channel, version=version)

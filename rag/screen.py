@@ -3,6 +3,7 @@
     uv run python -m rag.screen --probe      # one tiny call per candidate: who answers at all
     uv run python -m rag.screen --run        # the 100 test questions through every candidate
     uv run python -m rag.screen --run --only <model>,<model>   # re-ask what failed, those models only
+    uv run python -m rag.screen --run --round2   # 2026-12-27: ROUND2, against the saved control
     uv run python -m rag.screen --report     # the table, from the saved rows, no network
 
 WHY IT EXISTS
@@ -38,6 +39,22 @@ THE RULE, WRITTEN BEFORE THE FIRST CALL
   * A FALLBACK must not be BEHIND the control (more broken than fixed with
     p < 0.05) and must answer at most 2 of the 9 unanswerable questions. Fallbacks
     are ordered by questions delivered.
+
+ROUND 2, 2026-12-27: THE CONTROL IS GONE (written before its first call)
+
+The default model returns 404 "not found for account" on this key, and the fallback
+that has been answering takes one to two minutes, nearly all of it thinking. So the
+page needs a new default, and "ahead of the control" cannot be the bar: the control
+can no longer be asked. `--round2` asks ROUND2 the same questions with the same
+pages, and compares each with the control's SAVED rows from 2026-11-15 (another
+day, so a small difference means nothing). Some entries have thinking switched off
+(NO_THINKING). The new default is the entry that
+  * is missing at most MAX_MISSING answers,
+  * is not BEHIND the saved control,
+  * answers at most 2 of the 9 unanswerable questions,
+  * has a median answer time of at most MAX_MEDIAN_SECONDS,
+and delivers the most; a tie goes to fewer unanswerable questions answered, then to
+the faster one. Second place is the fallback. If none passes, that is the result.
 
 WHAT THIS DOES NOT MEASURE
 
@@ -78,6 +95,14 @@ CANDIDATES = [
     "z-ai/glm-5.3-flash",
     "poolside/laguna-xs-2.1",
 ]
+NO_THINKING = " (thinking off)"  # suffix: the same model, asked with thinking switched off
+ROUND2 = [
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "nvidia/nemotron-3.5-super-vl-120b-a12b" + NO_THINKING,
+    "nvidia/nemotron-3.5-lightning-30b-a3b" + NO_THINKING,
+]
+MAX_MEDIAN_SECONDS = 15
+WORKERS = 3  # questions in flight per model in round 2
 # A model that fails this many questions in a row is not asked the rest: each failure
 # costs several minutes of retries, and a hung endpoint would hold the run for a day.
 GIVE_UP_AFTER = 3
@@ -100,7 +125,10 @@ def saved_pages(path=PAGES) -> dict[str, list[str]]:
 
 def request_body(model: str, question: str, hits) -> dict:
     """`escalate.request_body` with the model swapped and nothing else."""
-    return {**escalate.request_body(question, hits), "model": model}
+    body = {**escalate.request_body(question, hits), "model": model.removesuffix(NO_THINKING)}
+    if model.endswith(NO_THINKING):
+        body["chat_template_kwargs"] = {"enable_thinking": False}
+    return body
 
 
 def ask_model(model: str, items: list[dict], pages: dict, chunks: dict, *, post, key, done=(), save=None, log=print):
@@ -188,6 +216,23 @@ def decide(summaries: dict[str, dict]) -> dict:
     return {"default": default, "fallbacks": fallbacks, "unused": unused}
 
 
+def decide_round2(summaries: dict[str, dict]) -> list[str]:
+    """Round 2's rule: the entries that pass, best first. The first is the default."""
+    passing = [
+        m
+        for m in ROUND2
+        if m in summaries
+        and summaries[m]["missing"] <= MAX_MISSING
+        and summaries[m]["verdict"] != "BEHIND"
+        and len(summaries[m]["fabricated"]) <= FALLBACK_FABRICATIONS
+        and summaries[m]["median_seconds"] <= MAX_MEDIAN_SECONDS
+    ]
+    return sorted(
+        passing,
+        key=lambda m: (-summaries[m]["delivered"], len(summaries[m]["fabricated"]), summaries[m]["median_seconds"]),
+    )
+
+
 def report(saved: dict, golden: dict, chunks: dict, out=print) -> dict:
     expected = len(escalate.all_ids(golden))
     control = saved.get(CONTROL, [])
@@ -219,6 +264,8 @@ def report(saved: dict, golden: dict, chunks: dict, out=print) -> dict:
         out(f"  default    {d['default']}")
         out(f"  fallbacks  {', '.join(d['fallbacks']) or '(none)'}")
         out(f"  not used   {', '.join(d['unused']) or '(none)'}")
+    if any(m in summaries for m in ROUND2):
+        out(f"  round 2    {', then '.join(decide_round2(summaries)) or '(none passes)'}")
     return summaries
 
 
@@ -276,6 +323,27 @@ def main() -> None:
     def one(model):
         rows = ask_model(model, items, pages, chunks, post=post, key=key, done=saved.get(model, []), save=save, log=log)
         log(f"{model}: {len(rows)} of {len(items)} asked")
+
+    if "--round2" in argv:
+
+        def part(job):
+            model, n = job
+            mine = items[n::WORKERS]
+            ids = {i["id"] for i in mine}
+            done = [r for r in saved.get(model, []) if r["id"] in ids]
+
+            def merge(m, rows):
+                with lock:
+                    saved[m] = sorted([r for r in saved.get(m, []) if r["id"] not in ids] + rows, key=lambda r: r["id"])
+                    ROWS.write_text(json.dumps(saved, indent=1) + "\n")
+
+            ask_model(model, mine, pages, chunks, post=post, key=key, done=done, save=merge, log=log)
+
+        jobs = [(m, n) for m in ROUND2 for n in range(WORKERS)]
+        with ThreadPoolExecutor(len(jobs)) as pool:
+            list(pool.map(part, jobs))
+        report(saved, golden, chunks)
+        return
 
     # One thread per model, questions in order inside it: the models answer at
     # different speeds and none of them waits on another.

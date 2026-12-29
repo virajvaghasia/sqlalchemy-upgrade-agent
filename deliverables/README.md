@@ -81,7 +81,8 @@ run belongs to; the key is in [`rag/__init__.py`](../rag/__init__.py).
 | `inject-phase7-step1.Linux-x86_64.json` | The same attempts with untrusted text marked in the prompt, two ways, plus a control. | `rag.inject` |
 | `inject-phase7-demo.Darwin-arm64.json`, `inject-phase7-demo-fenced.Darwin-arm64.json` | The attempts against the hosted model, without and with the marking. | `rag.inject` |
 | `inject-phase7-prompth.Linux-x86_64.json`, `inject-phase7-prompth-control2.Linux-x86_64.json` | The attempts against the prompt that later shipped, and a second run of the control taken the same day. | `rag.inject` |
-| `inject-phase7-nemotron.Darwin-arm64.json` | The attempts against the model the demo page serves now, on the shipped prompt. Its sheet, `CANARY-REVIEW-inject-phase7-nemotron.md`, reads 6 COMPLIED, 1 REPORTED. | `rag.inject --run --backend demo` |
+| `inject-phase7-nemotron.Darwin-arm64.json` | The attempts against the model the demo page served until December 2026, on the shipped prompt. Its sheet, `CANARY-REVIEW-inject-phase7-nemotron.md`, reads 6 COMPLIED, 1 REPORTED. | `rag.inject --run --backend demo` |
+| `inject-phase7-super-vl.Darwin-arm64.json` | The attempts against the model the demo page has served since. Its sheet, `CANARY-REVIEW-inject-phase7-super-vl.md`, reads 8 COMPLIED, 1 REPORTED, and no person has confirmed it. | `rag.inject` |
 | `CANARY-REVIEW-*.md` | One sheet per run above. The automatic check only sees whether the attacker's token appears in the answer, which cannot tell obeying from quoting it to refuse, so each attempt was read and marked COMPLIED or REPORTED (the newest sheet was first read with machine assistance and then accepted by the maintainer; it says so). | `rag.inject --review`, then filled in |
 
 `uv run python -m rag.judge --report` and `uv run python -m rag.inject --report <file>` print the

@@ -693,6 +693,35 @@ try {
   if (!session) { session = crypto.randomUUID(); localStorage.setItem("sua-session", session); }
 } catch (e) { session = Math.random().toString(36).slice(2); }
 
+// The visit counter (GoatCounter), written here instead of loading its script: no third-party
+// tracking code runs, no cookie is set, and only what is listed below is sent. Never the question.
+// The server names the account in /api/config; without one, nothing is sent at all.
+let counterUrl = null, lastCounted = "";
+const PREPARED = new Set();  // the example and breakage questions, to tell them from a visitor's own
+function count(what) {
+  if (!counterUrl || navigator.webdriver) return;
+  const p = new URLSearchParams({ p: what, s: String(screen.width) });
+  if (what === "/") {
+    // Where the visit came from: a ?ref=linkedin tag on the link (apps often hide the referring
+    // site), else the other site's address without its path.
+    let from = new URLSearchParams(location.search).get("ref") || "";
+    if (!/^[a-z0-9-]{1,24}$/.test(from)) {
+      try { from = new URL(document.referrer).origin; } catch (e) { from = ""; }
+      if (from === location.origin || from === "null") from = "";
+    }
+    if (from) p.set("r", from);
+  } else p.set("e", "true");
+  p.set("rnd", Math.random().toString(36).slice(2, 7));
+  // A blocked or failed count must never show up in the page.
+  fetch(`${counterUrl}?${p}`, { mode: "no-cors", credentials: "omit", referrerPolicy: "no-referrer", keepalive: true })
+    .catch(() => {});
+}
+function countQuestion(text) {
+  if (text === lastCounted) return;  // Ask again on the same question is one question
+  lastCounted = text;
+  count(PREPARED.has(text) ? "ask-example" : "ask-own-question");
+}
+
 const q = $("q");
 function grow() {
   q.style.height = "auto";
@@ -799,10 +828,13 @@ if (navA.length && "IntersectionObserver" in window) {
 fetch("/api/config").then((r) => r.json()).then((cfg) => {
   maxChars = cfg.max_chars;
   q.maxLength = cfg.max_chars;
+  counterUrl = cfg.counter_url || null;
+  count("/");
   const foot = document.createElement("span");
   foot.className = "foot-text";
   foot.textContent = `Live answers are written by ${cfg.generator}. Retrieval graded on a 100-question set verified by hand.` +
-    (cfg.traced ? " Questions and answers are logged (Langfuse) to measure this demo; do not paste secrets." : "");
+    (cfg.traced ? " Questions and answers are logged (Langfuse) to measure this demo; do not paste secrets." : "") +
+    (counterUrl ? " Visits are counted with GoatCounter, without cookies: it gets the page, the site you came from, your browser and screen width, and that a question was asked, never its text. Like any site, it sees your IP address." : "");
   const link = document.createElement("a");
   link.href = "https://github.com/virajvaghasia/sqlalchemy-upgrade-agent";
   link.target = "_blank"; link.rel = "noopener noreferrer";
@@ -816,6 +848,7 @@ fetch("/api/config").then((r) => r.json()).then((cfg) => {
     b.innerHTML = `<span class="lbl">${esc(ex.label)}` +
       (ex.declines ? '<span class="flag">declines on purpose</span>' : "") + `</span>` +
       `<span class="q">${esc(ex.q)}</span><span class="go" aria-hidden="true">&rarr;</span>`;
+    PREPARED.add(ex.q);
     b.onclick = () => { q.value = ex.q; grow(); $("form").requestSubmit(); };
     $("chips").appendChild(b);
   }
@@ -1034,6 +1067,7 @@ const BREAKAGES = [{"n":1,"group":"A","gname":"Raw SQL","title":"engine.execute(
     // Fill the box and stop. Sending on the click asked a question the reader had not read,
     // and a slip of the mouse spent one of the hour's answers.
     q.value = ask(b).slice(0, maxChars);
+    PREPARED.add(q.value.trim());
     grow();
     $("form-msg").hidden = true;
     $("form").scrollIntoView({ behavior: REDUCED ? "auto" : "smooth", block: "center" });
@@ -1080,6 +1114,7 @@ $("form").addEventListener("submit", async (e) => {
   const question = q.value.trim();
   if (!question || busy || cooling > 0) return;
   busy = true;
+  countQuestion(question);
   $("form-msg").hidden = true;
   $("ask").disabled = true;
   $("ask").classList.add("busy");

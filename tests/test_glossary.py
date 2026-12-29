@@ -81,3 +81,27 @@ def test_the_glossary_can_be_turned_off_to_re_measure(monkeypatch):
 def test_the_shipped_glossary_is_the_one_that_was_measured():
     """The scored copy had 18 rows; a row added after scoring is unmeasured."""
     assert len(glossary.GLOSSARY) == 18
+
+
+def test_a_write_nobody_committed_is_not_mistaken_for_the_backref_break():
+    """The page declined this one: "not saved" used to pull in the backref pages."""
+    q = "my inserts are not saved, do I need to commit"
+    assert glossary.expansion(q) == glossary.LOST_WRITE_WORDS
+    assert "cascade_backrefs" in glossary.expansion("child is not saved when I set the relationship")
+
+
+def test_a_lost_write_is_the_one_case_that_reaches_the_embedded_query(monkeypatch):
+    seen = _stub_retrieval(monkeypatch)
+    q = "my inserts are not saved, do I need to commit"
+    index.retrieve(q, limit=2, rerank=False)
+    index.retrieve(q, limit=2, rerank=False, glossary=False)
+    assert seen["dense"] == [f"{q} {glossary.LOST_WRITE_MEANING}", q]
+
+
+def test_the_lost_write_rule_touches_no_golden_question():
+    """That is why the gate's scores still describe the shipped search."""
+    import json
+    import pathlib
+
+    path = pathlib.Path(__file__).resolve().parent.parent / "deliverables/golden.json"
+    assert not [i["id"] for i in json.loads(path.read_text())["items"] if glossary.is_lost_write(i["question"])]

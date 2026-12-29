@@ -114,40 +114,54 @@ def test_the_hosted_page_quotes_its_own_models_numbers_and_names_whose_the_042_i
 
 def test_every_figure_in_the_hosted_notice_is_attributed_to_the_model_that_produced_it():
     """The invariant, which outlives any particular model: a figure and the model
-    that earned it travel together. 2026-09-21 the page went back to the MEASURED
-    model, so the notice states its numbers instead of disclaiming that it has
-    none -- but 0.42 still has to say qwen2.5-coder:7b next to it."""
+    that earned it travel together. The notice states the page
+    model's own numbers, and 0.42 still has to say qwen2.5-coder:7b next to it."""
     notice = demo.HOSTED_NOTICE
     assert demo.MODEL in notice
     assert demo.MODEL != "openai/gpt-oss-20b", "the judge must not also be the generator"
     assert "0.42" in notice and "qwen2.5-coder:7b" in notice
-    assert "0.58" in notice, "the page model's own end-to-end figure"
-    assert "supported is not the same as correct" in notice
+    assert "0.58" not in notice and "91%" not in notice, "those belong to a model the page lost"
+    assert "48 of 50 held" in notice  # tools/check_page_model.py, run on 2.0.51
     # the model that is gone must not be quoted as if it were serving
     assert demo.PREVIOUS_MODEL not in notice
 
 
 def test_the_hosted_notices_numbers_are_derived_from_the_saved_rows():
-    """The measurement rule: 0.58 and 91% in the notice must be what Step 4d/4g's
-    rows compute, not literals typed once — they are now quoted as
-    the PREVIOUS model's numbers, and they still have to be derived."""
-    import json
-
+    """52 of 91 and 1 of 9 must be what the screen's rows compute, not literals typed once."""
     import pytest
 
-    from rag import escalate, route, score
+    from rag import escalate, route, score, screen
 
     if not score.CHUNKS_PATH.exists():
         pytest.skip("corpus/chunks.jsonl is generated and gitignored")
     golden = {i["id"]: i for i in score.load_golden()}
-    rows = json.loads(escalate.ROWS_ALL.read_text())["rows"]
-    outs = [r for r in escalate.outcome_rows(rows, golden, score.load_chunks()) if r["answerable"]]
-    e2e = sum(route.delivered(r) for r in outs) / len(outs)
-    answered = [r for r in rows if not r.get("empty") and not ask.refused(r["answer"])]
-    # Step 4g: the primary faithfulness figure is the judge given the block the model saw.
-    share = sum(r.get("verdict_nvidia_h") == "SUPPORTED" for r in answered) / len(answered)
-    assert f"{e2e:.2f} end to end" in demo.HOSTED_NOTICE
-    assert f"{share:.0%} of its answers" in demo.HOSTED_NOTICE
+    name = demo.MODEL + (screen.NO_THINKING if demo.MODEL in demo.THINKING_OFF else "")
+    outs = escalate.outcome_rows(json.loads(screen.ROWS.read_text())[name], golden, score.load_chunks())
+    can = [r for r in outs if r["answerable"]]
+    cannot = [r for r in outs if not r["answerable"]]
+    assert f"on {sum(route.delivered(r) for r in can)} of the {len(can)} the docs can answer" in demo.HOSTED_NOTICE
+    assert f"{sum(not r['refused'] for r in cannot)} of the {len(cannot)} they cannot" in demo.HOSTED_NOTICE
+
+
+def test_the_page_asks_its_model_the_way_the_screen_measured_it():
+    """Thinking off is part of what was measured: the fallback, asked that way, loses 34 answers."""
+    from rag import screen
+
+    sent = []
+
+    def fake_urlopen(request, timeout=None):
+        sent.append((json.loads(request.data), timeout))
+        raise urllib.error.URLError("down")
+
+    with mock.patch("urllib.request.urlopen", fake_urlopen), mock.patch("rag.usage.record"):
+        with contextlib.suppress(urllib.error.URLError):
+            demo.nvidia_post([{"role": "user", "content": "q"}], key="k")
+    (first, wait), (second, _) = sent
+    measured = screen.request_body(demo.MODEL + screen.NO_THINKING, "q", [])
+    assert first["model"] == measured["model"]
+    assert first["chat_template_kwargs"] == measured["chat_template_kwargs"] == {"enable_thinking": False}
+    assert "chat_template_kwargs" not in second
+    assert wait == demo.FIRST_TIMEOUT
 
 
 def test_the_local_backend_needs_no_key_and_names_the_measured_model():
@@ -432,7 +446,7 @@ def test_every_model_answering_with_nothing_is_a_page_error_not_a_crash():
 
 
 def test_a_fallback_model_is_never_described_by_the_measured_models_numbers():
-    """The whole point of naming the model that answered: 0.58 belongs to the first
+    """The whole point of naming the model that answered: 52 of 91 belongs to the first
     model in the list, and a fallback must not inherit it."""
     primary, fallback = demo.MODELS[0], demo.MODELS[1]
     assert demo.hosted_notice(primary) == demo.HOSTED_NOTICE
@@ -541,3 +555,123 @@ def test_a_grouped_citation_links_each_source_and_marks_each_one_cited():
     assert "`row[1, 2]`" in out and "m[1, 2]" in out and "x[3, 4]" in out  # code and subscripts untouched
     assert "[[2]](#src-2)" in out and "#src-9" not in out  # in range linked, out of range left
     assert demo.cited({"answer": answer}) == {2, 4, 5, 9}
+
+
+# The four kinds of messy answer seen on the live page on 2026-12-27, in the model's own words.
+
+
+def test_neighbouring_citations_are_all_linked_and_marked_cited():
+    answer = "Obtain a Connection [3][4]. Not code: `row[1][2]`, nor x[3][4]."
+    out = demo.link_citations(answer, n_sources=5)
+    assert "[[3]](#src-3) [[4]](#src-4)" in out
+    assert "`row[1][2]`" in out and "x[3][4]" in out
+    assert demo.cited({"answer": answer}) == {3, 4}
+
+
+def test_a_leading_answer_label_is_not_shown_and_cannot_hide_a_decline():
+    assert demo.link_citations("ANSWER:\n- Use a Connection [2].", 5).startswith("- Use a Connection")
+    result = demo.answer(
+        Q,
+        key="k",
+        session="s",
+        limiter=demo.RateLimiter(),
+        retrieve=lambda q: [hit()],
+        post=lambda m, k: reply("ANSWER: The sources do not answer this."),
+    )
+    assert result["refused"] and result["answer"].startswith("ANSWER:")  # the raw text is kept
+
+
+def test_a_citation_on_the_first_line_of_a_code_block_moves_above_it():
+    """Left inside, the code a visitor copies starts with `[5]`."""
+    out = demo.link_citations("Autobegin: [5]\n```python\n[5]\nwith engine.connect() as conn:\n    pass\n```", 5)
+    assert "```python\nwith engine.connect()" in out and "[[5]](#src-5)\n\n```python" in out
+
+
+def test_code_written_without_a_fence_is_shown_as_code():
+    """`# use generative methods` was drawn as a page heading."""
+    answer = (
+        "Constructor arguments are removed [1].\n\n[1]\n# use generative methods\n"
+        "stmt = insert(table).values(x=10).inline()\n\n[1]\nstmt = (\n    table.update()\n    .where(table.c.x < 15)\n)\n\n"
+        "The sources cover this."
+    )
+    out = demo.link_citations(answer, 5)
+    assert "```python\n# use generative methods\nstmt = insert(table).values(x=10).inline()\n```" in out
+    assert "```python\nstmt = (\n    table.update()\n    .where(table.c.x < 15)\n)\n```" in out
+    assert out.count("```") == 4 and out.endswith("The sources cover this.")
+
+
+def test_prose_lists_headings_and_fenced_code_are_not_refenced():
+    for text in (
+        "Commit.",
+        "Use `session.get(User, 5)` instead.",
+        "- call session.commit()\n- then close it",
+        "# Migrating\n\nUse Session.get.",
+        "```python\nx = 1\n\ny = 2\n```",
+        "1. commit()\n2. close()",
+    ):
+        assert demo.tidy(text) == text
+
+
+def _reply(text="an answer"):
+    return {"choices": [{"message": {"content": text}}]}
+
+
+def test_a_stuck_request_is_asked_again_and_the_first_reply_wins(monkeypatch):
+    import threading
+
+    release, calls = threading.Event(), []
+
+    def ask_model(model, messages, key, timeout):
+        calls.append(model)
+        if len(calls) == 1:
+            release.wait(5)
+            return _reply("late")
+        return _reply("second")
+
+    monkeypatch.setattr(demo, "_ask_model", ask_model)
+    monkeypatch.setattr(demo, "SECOND_TRY_AFTER", 0.05)
+    data = demo.nvidia_post([], key="k")
+    release.set()
+    assert data["choices"][0]["message"]["content"] == "second"
+    assert calls == [demo.MODEL, demo.MODEL]
+
+
+def test_a_failed_second_try_still_waits_for_the_first(monkeypatch):
+    import threading
+
+    second_failed, calls = threading.Event(), []
+
+    def ask_model(model, messages, key, timeout):
+        calls.append(model)
+        if len(calls) == 1:
+            second_failed.wait(5)
+            return _reply("first")
+        second_failed.set()
+        raise TimeoutError("slow")
+
+    monkeypatch.setattr(demo, "_ask_model", ask_model)
+    monkeypatch.setattr(demo, "SECOND_TRY_AFTER", 0.05)
+    assert demo.nvidia_post([], key="k")["choices"][0]["message"]["content"] == "first"
+
+
+def test_a_model_that_never_answers_gives_way_to_the_next(monkeypatch):
+    import threading
+
+    release = threading.Event()
+
+    def ask_model(model, messages, key, timeout):
+        if model == demo.MODEL:
+            release.wait(5)
+        return _reply(model)
+
+    monkeypatch.setattr(demo, "_ask_model", ask_model)
+    monkeypatch.setattr(demo, "SECOND_TRY_AFTER", 0.02)
+    monkeypatch.setattr(demo, "FIRST_TIMEOUT", 0.1)
+    data = demo.nvidia_post([], key="k")
+    release.set()
+    assert data["choices"][0]["message"]["content"] == demo.MODELS[1]
+
+
+def test_the_docs_broken_import_is_corrected_in_an_answer():
+    text = "```python\nfrom sqlalchemy.future.orm import Session\n```"
+    assert "from sqlalchemy.orm import Session" in demo.tidy(text)
